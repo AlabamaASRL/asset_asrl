@@ -138,9 +138,12 @@ void parse_grail_header(
     const std::vector<std::string> fields =
         split_fields(normalize_record(line));
 
-    if (fields.size() != 8) {
+    // SHADR header records are fixed-width and may contain padding columns
+    // in some PDS deliveries. The first eight comma-delimited fields carry
+    // the metadata needed by the gravity model.
+    if (fields.size() < 8) {
         throw std::invalid_argument(
-            "Invalid GRAIL SHADR metadata header: expected eight fields");
+            "Invalid GRAIL SHADR metadata header: expected at least eight fields");
     }
 
     data.reference_radius =
