@@ -1,11 +1,9 @@
 
 #include "PinesGravityModel.h"
+#include "GravityCoefficientReader.h"
 
 #include <algorithm>
 #include <cmath>
-#include <fstream>
-#include <locale>
-#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -14,17 +12,6 @@ namespace ASSET {
 namespace {
 
 constexpr double sqrt_two = 1.4142135623730950488;
-
-// Report malformed coefficient records with their source line number.
-// This makes coefficient-file errors easier to diagnose.
-[[noreturn]] void invalid_coefficient_line(
-    int line_number,
-    const std::string& reason) {
-
-  throw std::invalid_argument(
-      "Invalid Pines coefficient record at line " +
-      std::to_string(line_number) + ": " + reason);
-}
 
 }  // namespace
 
@@ -73,119 +60,49 @@ PinesGravityModel::PinesGravityModel(
         "PinesGravity supports only fully_normalized coefficients");
   }
 
-  // Triangular storage:
-  // index(n, m) = n*(n+1)/2 + m, for 0 <= m <= n.
-  //
-  // Allocate coefficients through the requested degree. Each entry
-  // represents one cosine coefficient C_nm and one sine coefficient S_nm.
+  // Parsing and validation of the coefficient file is delegated to
+  // GravityCoefficientReader. It returns triangular storage,
+  // index(n, m) = n*(n+1)/2 + m, truncated to the requested degree.
+  const GravityCoefficientData coefficients =
+      GravityCoefficientReader::read(coefficient_file_, degree_);
+
+  // If the file carries metadata, its normalization must match.
+  if (coefficients.has_metadata &&
+      coefficients.normalization != GravityNormalization::FullyNormalized) {
+    throw std::invalid_argument(
+        "PinesGravity requires fully normalized gravity coefficients");
+  }
+
+  // Metadata in the coefficient file overrides the constructor mu and
+  // reference radius. Otherwise the constructor arguments are kept.
+  if (coefficients.has_metadata) {
+    if (!std::isfinite(coefficients.mu) || coefficients.mu <= 0.0 ||
+        !std::isfinite(coefficients.reference_radius) ||
+        coefficients.reference_radius <= 0.0) {
+      throw std::invalid_argument(
+          "Gravity coefficient metadata contains invalid mu or reference radius");
+    }
+
+    mu_ = coefficients.mu;
+    reference_radius_ = coefficients.reference_radius;
+  }
+
   const std::size_t coefficient_count =
       index(degree_ + 1, 0);
 
-  c_.assign(coefficient_count, 0.0);
-  s_.assign(coefficient_count, 0.0);
-
-  // The fully normalized spherical-harmonic expansion uses C_00 = 1.
-  // Other coefficients default to zero until loaded from the file.
-  c_[index(0, 0)] = 1.0;
-
-  // Track coefficient records that have already been read so duplicate
-  // degree/order pairs can be rejected rather than silently overwritten.
-  std::vector<bool> seen(coefficient_count, false);
-
-  // Open the gravity coefficient file.
-  std::ifstream input(coefficient_file_);
-  if (!input) {
+  if (coefficients.C.size() != coefficient_count ||
+      coefficients.S.size() != coefficient_count) {
     throw std::invalid_argument(
-        "Cannot open Pines coefficient file: " + coefficient_file_);
+        "GravityCoefficientReader returned coefficient arrays with an unexpected size");
   }
 
-  // Use locale-independent decimal parsing for reproducible file reading.
-  input.imbue(std::locale::classic());
+  c_ = coefficients.C;
+  s_ = coefficients.S;
 
-  std::string line;
-  int line_number = 0;
-  int maximum_degree_in_file = -1;
-
-  while (std::getline(input, line)) {
-    ++line_number;
-
-    // Accept '#' and '!' as comment markers. Ignore the comment suffix.
-    const std::size_t comment = line.find_first_of("#!");
-    if (comment != std::string::npos) {
-      line.erase(comment);
-    }
-
-    // Skip blank lines and lines containing only whitespace.
-    if (line.find_first_not_of(" \t\r\n") == std::string::npos) {
-      continue;
-    }
-
-    // EGM96-style files may contain Fortran D exponents, such as
-    // 1.234D-06. Convert these to E exponents for standard C++ parsing.
-    std::replace(line.begin(), line.end(), 'D', 'E');
-    std::replace(line.begin(), line.end(), 'd', 'e');
-
-    std::istringstream row(line);
-    row.imbue(std::locale::classic());
-
-    int n = -1;
-    int m = -1;
-    double c = 0.0;
-    double s = 0.0;
-
-    // Each coefficient record must provide degree, order, C_nm, and S_nm.
-    if (!(row >> n >> m >> c >> s)) {
-      invalid_coefficient_line(
-          line_number, "expected degree, order, C, and S");
-    }
-
-    // A spherical-harmonic order cannot exceed its degree.
-    if (n < 0 || m < 0 || m > n) {
-      invalid_coefficient_line(
-          line_number, "require degree >= 0 and 0 <= order <= degree");
-    }
-
-    // Reject NaN and infinity before they enter the gravity model.
-    if (!std::isfinite(c) || !std::isfinite(s)) {
-      invalid_coefficient_line(
-          line_number, "coefficients must be finite");
-    }
-
-    maximum_degree_in_file =
-        std::max(maximum_degree_in_file, n);
-
-    // Validate records across the file, but store only the coefficients
-    // needed for the requested truncation degree.
-    if (n > degree_) {
-      continue;
-    }
-
-    const std::size_t k = index(n, m);
-
-    // Duplicate records can indicate a malformed or concatenated file.
-    if (seen[k]) {
-      throw std::invalid_argument(
-          "Duplicate Pines coefficient at line " +
-          std::to_string(line_number));
-    }
-
-    seen[k] = true;
-    c_[k] = c;
-    s_[k] = s;
-  }
-
-  // Distinguish a read failure from normal end-of-file.
-  if (input.bad()) {
-    throw std::runtime_error(
-        "Error reading Pines coefficient file: " + coefficient_file_);
-  }
-
-  // Ensure that the file contains records reaching at least the requested
-  // degree. This check does not require every degree/order pair to exist;
-  // omitted coefficients remain zero.
-  if (maximum_degree_in_file < degree_) {
+  // The fully normalized expansion uses C_00 = 1.
+  if (c_.empty() || c_[index(0, 0)] != 1.0) {
     throw std::invalid_argument(
-        "Pines coefficient file does not reach the requested degree");
+        "PinesGravity requires C00 = 1.0");
   }
 
   // Precompute recurrence coefficients used during gravity evaluation.
