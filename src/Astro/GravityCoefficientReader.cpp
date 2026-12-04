@@ -419,7 +419,6 @@ GravityCoefficientData GravityCoefficientReader::read(
     int maximum_order = requested_degree;
 
     int maximum_loaded_degree = -1;
-
     if (grail_format) {
 
         parse_grail_header(first_line, data);
@@ -462,6 +461,10 @@ GravityCoefficientData GravityCoefficientReader::read(
             maximum_loaded_degree);
     }
 
+    const bool ordered_degree_records =
+        data.format == "GRAIL_SHADR" ||
+        data.format == "EGM96_WHITESPACE";
+
     // Parse the remaining coefficient records.
     while (std::getline(input, line)) {
 
@@ -469,6 +472,22 @@ GravityCoefficientData GravityCoefficientReader::read(
 
         if (is_blank(normalize_record(line))) {
             continue;
+        }
+
+        // GRAIL SHADR and EGM96 records are ordered by degree. Once the
+        // first record beyond the requested degree is reached, the requested
+        // triangular coefficient set is complete. Stop here instead of
+        // scanning the remainder of a potentially larger model.
+        if (ordered_degree_records) {
+            const std::vector<std::string> fields =
+                split_fields(normalize_record(line));
+            if (!fields.empty()) {
+                const int record_degree =
+                    parse_integer(fields[0], line_number, "degree");
+                if (record_degree > requested_degree) {
+                    break;
+                }
+            }
         }
 
         parse_coefficient_record(
