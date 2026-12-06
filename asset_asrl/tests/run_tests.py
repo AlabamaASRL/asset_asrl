@@ -195,4 +195,4 @@ def run_all_tests(start_dir=Path("tests"), pattern="test_*.py"):
 
 
 if __name__ == "__main__":
-    run_all_tests(start_dir=Path("."), pattern="test_*.py")
+    run_all_tests(start_dir=Path(__file__).resolve().parent, pattern="test_*.py")
