@@ -66,7 +66,16 @@ logger = setup_logging()
 # %% Pyflakes tests
 
 EXCLUDED_DIRS = {".git", "__pycache__", ".venv", "venv"}
+EXCLUDED_TOP_LEVEL_DIRS = {"dep", "build"}
 EXCLUDED_FILES = {"__init__.py", "AstroFrames.py"}
+
+
+def is_excluded(path, root):
+    """Return True if `path` is inside an excluded directory under `root`."""
+    relative_parts = path.relative_to(root).parts
+    if EXCLUDED_DIRS.intersection(relative_parts):
+        return True
+    return bool(relative_parts) and relative_parts[0] in EXCLUDED_TOP_LEVEL_DIRS
 
 
 class PyflakesTests(unittest.TestCase):
@@ -79,7 +88,7 @@ class PyflakesTests(unittest.TestCase):
 
         python_files = sorted(
             path for path in root.rglob("*.py")
-            if not EXCLUDED_DIRS.intersection(path.parts)
+            if not is_excluded(path, root)
             and path.name not in EXCLUDED_FILES
         )
 
@@ -134,7 +143,10 @@ def run_all_tests(start_dir=Path("tests"), pattern="test_*.py"):
     # Add Pyflakes test explicitly.
     suite.addTests(loader.loadTestsFromTestCase(PyflakesTests))
 
-    test_files = sorted(start_dir.rglob(pattern))
+    test_files = sorted(
+        path for path in start_dir.rglob(pattern)
+        if not is_excluded(path, start_dir)
+    )
 
     logger.info(f"Found {len(test_files)} test file(s).\n")
 
