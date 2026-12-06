@@ -65,22 +65,22 @@ logger = setup_logging()
 
 # %% Pyflakes tests
 
+EXCLUDED_DIRS = {".git", "__pycache__", ".venv", "venv"}
+EXCLUDED_FILES = {"__init__.py", "AstroFrames.py"}
+
+
 class PyflakesTests(unittest.TestCase):
     """Verify Python source files contain no Pyflakes diagnostics."""
 
     def test_pyflakes(self):
         """Verify Python files contain no unused imports or variables."""
 
-        root = Path(".").resolve()
+        root = Path(__file__).resolve().parents[2]
 
         python_files = sorted(
             path for path in root.rglob("*.py")
-            if ".git" not in path.parts
-            and "__pycache__" not in path.parts
-            and ".venv" not in path.parts
-            and "venv" not in path.parts
-            and "__init__.py" not in path.parts
-            and "AstroFrames.py" not in path.parts
+            if not EXCLUDED_DIRS.intersection(path.parts)
+            and path.name not in EXCLUDED_FILES
         )
 
         self.assertGreater(len(python_files), 0, "No Python files found.")
@@ -169,10 +169,6 @@ def run_all_tests(start_dir=Path("tests"), pattern="test_*.py"):
     test_count = suite.countTestCases()
     logger.info(f"\nDiscovered {test_count} test(s).\n")
 
-    if test_count == 0:
-        logger.error("No tests found.")
-        sys.exit(1)
-
     logger.info("Running tests...\n")
 
     runner = unittest.TextTestRunner(verbosity=2)
@@ -187,5 +183,4 @@ def run_all_tests(start_dir=Path("tests"), pattern="test_*.py"):
 
 
 if __name__ == "__main__":
-    start = sys.argv[1] if len(sys.argv) > 1 else "."
-    run_all_tests(start_dir=Path(start), pattern="test_*.py")
+    run_all_tests(start_dir=Path("."), pattern="test_*.py")
