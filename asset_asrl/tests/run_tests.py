@@ -65,22 +65,31 @@ logger = setup_logging()
 
 # %% Pyflakes tests
 
+EXCLUDED_DIRS = {".git", "__pycache__", ".venv", "venv"}
+EXCLUDED_TOP_LEVEL_DIRS = {"dep", "build"}
+EXCLUDED_FILES = {"__init__.py", "AstroFrames.py"}
+
+
+def is_excluded(path, root):
+    """Return True if `path` is inside an excluded directory under `root`."""
+    relative_parts = path.relative_to(root).parts
+    if EXCLUDED_DIRS.intersection(relative_parts):
+        return True
+    return bool(relative_parts) and relative_parts[0] in EXCLUDED_TOP_LEVEL_DIRS
+
+
 class PyflakesTests(unittest.TestCase):
     """Verify Python source files contain no Pyflakes diagnostics."""
 
     def test_pyflakes(self):
         """Verify Python files contain no unused imports or variables."""
 
-        root = Path(".").resolve()
+        root = Path(__file__).resolve().parents[2]
 
         python_files = sorted(
             path for path in root.rglob("*.py")
-            if ".git" not in path.parts
-            and "__pycache__" not in path.parts
-            and ".venv" not in path.parts
-            and "venv" not in path.parts
-            and "__init__.py" not in path.parts
-            and "AstroFrames.py" not in path.parts
+            if not is_excluded(path, root)
+            and path.name not in EXCLUDED_FILES
         )
 
         self.assertGreater(len(python_files), 0, "No Python files found.")
@@ -134,9 +143,14 @@ def run_all_tests(start_dir=Path("tests"), pattern="test_*.py"):
     # Add Pyflakes test explicitly.
     suite.addTests(loader.loadTestsFromTestCase(PyflakesTests))
 
-    test_files = sorted(start_dir.rglob(pattern))
+    test_files = sorted(
+        path for path in start_dir.rglob(pattern)
+        if not is_excluded(path, start_dir)
+    )
 
     logger.info(f"Found {len(test_files)} test file(s).\n")
+
+    load_failures = []
 
     for test_file in test_files:
         logger.info(f"Loading: {test_file}")
@@ -158,13 +172,14 @@ def run_all_tests(start_dir=Path("tests"), pattern="test_*.py"):
 
         except Exception:
             logger.exception(f"Failed to load test file: {test_file}")
+            load_failures.append(test_file)
+
+    if load_failures:
+        logger.error(f"{len(load_failures)} test file(s) failed to load.")
+        sys.exit(1)
 
     test_count = suite.countTestCases()
     logger.info(f"\nDiscovered {test_count} test(s).\n")
-
-    if test_count == 0:
-        logger.warning("No tests found. Exiting.")
-        sys.exit(0)
 
     logger.info("Running tests...\n")
 
@@ -180,4 +195,4 @@ def run_all_tests(start_dir=Path("tests"), pattern="test_*.py"):
 
 
 if __name__ == "__main__":
-    run_all_tests(start_dir=Path("."), pattern="test_*.py")
+    run_all_tests(start_dir=Path(__file__).resolve().parent, pattern="test_*.py")
