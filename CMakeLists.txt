@@ -231,4 +231,164 @@ find_package(Threads REQUIRED)
 if(UNIX AND NOT APPLE)
   # find_package(OpenMP REQUIRED)
   if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-    list(APPEND
+    list(APPEND COMPILE_FLAGS "-fopenmp=libiomp5")
+  elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU")
+    list(APPEND COMPILE_FLAGS "-fopenmp")
+  endif()
+elseif(APPLE)
+  if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    if(CMAKE_CXX_COMPILER_ID MATCHES "AppleClang")
+      # find_package(OpenMP REQUIRED) will fail with AppleClang so
+      # we need this to point towards the homebrew libomp
+      set(LIBOMP_PREFIX "" CACHE PATH "Path to Homebrew libomp")
+      if(NOT LIBOMP_PREFIX)
+        if(DEFINED ENV{LIBOMP_PREFIX})
+          set(LIBOMP_PREFIX "$ENV{LIBOMP_PREFIX}")
+        else()
+          execute_process(
+            COMMAND brew --prefix libomp
+            OUTPUT_VARIABLE LIBOMP_PREFIX
+            OUTPUT_STRIP_TRAILING_WHITESPACE
+            ERROR_QUIET)
+        endif()
+      endif()
+      if(NOT LIBOMP_PREFIX)
+        set(LIBOMP_PREFIX "/opt/homebrew/opt/libomp")
+      endif()
+      message(STATUS "Using libomp from: ${LIBOMP_PREFIX}")
+
+      include_directories("${LIBOMP_PREFIX}/include")
+      link_directories("${LIBOMP_PREFIX}/lib")
+      list(APPEND COMPILE_FLAGS "-Xclang")
+      list(APPEND COMPILE_FLAGS "-fopenmp")
+      list(APPEND OpenMP_CXX_FLAGS "-lomp")
+    else()
+      # With homebrew LLVM clang compiler on Mac, this seems to work well for 
+      # finding homebrew OpenMP 
+      find_package(OpenMP REQUIRED)
+
+      list(APPEND COMPILE_FLAGS "-fopenmp")
+      list(APPEND OpenMP_CXX_FLAGS "-lomp")
+      
+      # Add flags to make LLVM Clang more compatible with Apple SDK headers
+      list(APPEND COMPILE_FLAGS "-Wno-elaborated-enum-base")
+    endif()
+  endif()
+endif()
+
+if(APPLE)
+  find_package(AccelerateSparse REQUIRED)
+  add_compile_definitions(USE_ACCELERATE_SPARSE)
+else()
+  find_package(MKL REQUIRED)
+endif()
+
+find_package(Python ${PYVERSION_EXACT} REQUIRED COMPONENTS Interpreter Development)
+
+# Set dependency variables
+set(INCLUDE_DIRS ${PYBIND11_INCLUDE_DIR} ${PYTHON_INCLUDE_DIRS} ${MKL_INCLUDE_DIRS} ${AccelerateSparse_INCLUDE_DIRS})
+set(LINK_LIBS ${MKL_LIBRARIES} Threads::Threads ${CMAKE_DL_LIBS} ${AccelerateSparse_LIBRARIES})
+if(WIN32)
+  # v0.5.1 behavior: link ${PYTHON_LIBRARIES} (Linux/macOS keep resolving Python symbols from the interpreter)
+  list(APPEND LINK_LIBS ${PYTHON_LIBRARIES})
+endif()
+
+# Handle OpenMP for Apple
+if (APPLE)
+  if(CMAKE_CXX_COMPILER_ID MATCHES "AppleClang")
+    list(APPEND LINK_LIBS ${OpenMP_CXX_FLAGS})
+  else()
+    list(APPEND LINK_LIBS OpenMP::OpenMP_CXX)
+  endif()
+endif()
+
+# Handle Python executable variable
+if (NOT DEFINED PYTHON_EXECUTABLE)
+    set(PYTHON_EXECUTABLE ${Python_EXECUTABLE})
+endif()
+
+if(UNIX)
+  list(APPEND LINK_LIBS m)
+endif()
+
+
+
+################################################################################
+################ Linker Flags ##################################################
+
+# Set linker for Clang after threading detection is complete
+if(NOT WIN32)
+  if(${CMAKE_CXX_COMPILER_ID} STREQUAL "Clang")
+      set(CMAKE_EXE_LINKER_FLAGS "-fuse-ld=lld")
+  endif()
+endif()
+
+if(UNIX AND NOT APPLE)  # Linux (shared or static)
+  set(_mkl_libs ${MKL_LIBRARIES_LIST})
+  list(TRANSFORM _mkl_libs STRIP)
+  list(FILTER _mkl_libs EXCLUDE REGEX "^$")
+
+  separate_arguments(_omp_flags UNIX_COMMAND "${OpenMP_CXX_FLAGS}")
+
+  message(STATUS "MKL link list: [${_mkl_libs}]")
+
+  list(APPEND LINKER_FLAGS ${_omp_flags})
+  if(ASSET_NO_UNDEFINED)
+    list(APPEND LINKER_FLAGS "-Wl,--no-undefined")
+  endif()
+  list(APPEND LINK_LIBS
+       -Wl,--start-group
+       ${_mkl_libs}
+       -Wl,--end-group)
+elseif(APPLE)  # Apple Dynamic and Static Linking
+  list(APPEND LINKER_FLAGS ${OpenMP_CXX_FLAGS})
+  list(APPEND LINKER_FLAGS "-Wl,-bind_at_load")
+  list(APPEND LINKER_FLAGS "-Wl,-undefined,dynamic_lookup")
+else()  # Windows Static Linking
+  list(APPEND LINKER_FLAGS "${OpenMP_CXX_FLAGS}")
+endif()
+
+###########################################################
+######## Find Correct Python Install Location  ############
+
+
+if(NOT PIP_INSTALL)
+  if(WIN32)
+    set(PYTHON_LOCAL_INSTALL_DIR ${Python_SITEARCH})
+    
+  else()
+    execute_process ( COMMAND ${PYTHON_EXECUTABLE} -m site --user-site
+    OUTPUT_VARIABLE PYTHON_SITE_PACKAGES OUTPUT_STRIP_TRAILING_WHITESPACE)
+    set(PYTHON_LOCAL_INSTALL_DIR ${PYTHON_SITE_PACKAGES})
+  endif()
+
+  if(PYTHON_LOCAL_INSTALL_DIR)
+    message(STATUS "ASSET will be installed to " ${PYTHON_LOCAL_INSTALL_DIR})
+  else()
+    message(STATUS "Could not find appropriate install directory")
+  endif()
+endif()
+
+message(STATUS "CMAKE DIR LOC" ${CMAKE_CURRENT_SOURCE_DIR})
+message(STATUS ${OpenMP_CXX_FLAGS})
+message(STATUS ${OpenMP_CXX_LIBRARIES})
+message(STATUS ${PYTHON_EXECUTABLE})
+
+################################################################################
+# Code Directories
+add_subdirectory(src)
+
+add_subdirectory(extensions)
+
+
+# Documentation
+# READ: pip install sphinx,breathe,furo before trying to build docs
+
+if(BUILD_SPHINX_DOCS)
+  add_subdirectory(doc)
+endif()
+
+add_subdirectory(pypiwheel)
+
+# Formatting
+include(cmake/clang-format.cmake)
