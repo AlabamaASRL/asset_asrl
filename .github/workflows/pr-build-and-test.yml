@@ -55,7 +55,7 @@ jobs:
 
     env:
       MACOSX_DEPLOYMENT_TARGET: "11.0"
-      WINDOWS_BASEKIT_URL: https://registrationcenter-download.intel.com/akdlm/irc_nas/19078/w_BaseKit_p_2023.0.0.25940_offline.exe
+      WINDOWS_BASEKIT_URL: https://registrationcenter-download.intel.com/akdlm/IRC_NAS/0cb67a0d-67f6-410b-868b-f4a0a17ff0cf/intel-oneapi-toolkit-2026.1.1.32_offline.exe
       WINDOWS_CPP_COMPONENTS: intel.oneapi.win.mkl.devel,intel.oneapi.win.cpp-essentials
       WINDOWS_CACHE_KEY: mkl-devel-cpp-essentials
       VS_VER: vs2022
@@ -117,6 +117,19 @@ jobs:
         shell: bash
         run: echo "ONEAPI_ROOT=C:/Program Files (x86)/Intel/oneAPI" >> "$GITHUB_ENV"
 
+      - name: Report MKL version and runtime DLLs (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          root="C:/Program Files (x86)/Intel/oneAPI"
+          grep -E "__INTEL_MKL(_UPDATE)?__|INTEL_MKL_VERSION" "$root/mkl/latest/include/mkl_version.h" || echo "mkl_version.h not found"
+          echo "--- MKL import/static libs"
+          ls "$root/mkl/latest/lib" 2>/dev/null | grep -i -E "mkl_(rt|intel|core|sequential|intel_thread|tbb_thread)" || true
+          echo "--- MKL / OpenMP runtime DLLs"
+          find "$root" -iname "mkl_*.dll" -o -iname "libiomp5md.dll" -o -iname "tbb*.dll" 2>/dev/null | head -40
+          echo "--- LLVM OpenMP runtime"
+          find "C:/Program Files/LLVM" -iname "libomp*.dll" 2>/dev/null
+
       - name: Install Python build dependencies
         shell: bash
         run: |
@@ -151,6 +164,10 @@ jobs:
         timeout-minutes: 25
         env:
           PYTHONUNBUFFERED: "1"
+          # MKL diagnostics for the Windows hang (#113). Uncomment one at a time to bisect.
+          # MKL_VERBOSE: "1"
+          # MKL_NUM_THREADS: "1"
+          # MKL_THREADING_LAYER: "SEQUENTIAL"
         # Run from outside the checkout so the source asset_asrl/ package doesn't shadow the installed wheel
         working-directory: ${{ runner.temp }}
         run: |
@@ -167,6 +184,11 @@ jobs:
             exit 1
           fi
           python -m pip install --force-reinstall "${wheels[@]}"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            # List every OpenMP/MKL DLL loaded into the process; two OpenMP runtimes (libiomp5md + libomp) can cause hangs
+            python -m pip install psutil
+            python -c "import asset_asrl, psutil; [print(m.path) for m in psutil.Process().memory_maps() if any(x in m.path.lower() for x in ('mkl', 'omp', 'tbb'))]"
+          fi
           # Import asset_asrl first so it registers the Windows DLL directory for the ASSET extension
           # Dump all thread stacks to stderr and exit after 20 min so a hang shows where it is stuck
           python -c "import faulthandler, runpy, sys; faulthandler.dump_traceback_later(1200, exit=True); import asset_asrl; tests = sys.argv[1]; sys.argv = ['run_tests.py', tests]; runpy.run_path(tests + '/run_tests.py', run_name='__main__')" "$GITHUB_WORKSPACE/asset_asrl/tests"
