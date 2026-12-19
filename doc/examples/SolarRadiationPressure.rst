@@ -134,18 +134,6 @@ The generated plot contains:
    :align: center
    :alt: SRP acceleration and accumulated state separation plots
 
-Running the Example
--------------------
-
-From the repository root, run:
-
-.. code-block:: console
-
-    python examples/SolarRadiationPressure.py
-
-The image is written to
-:file:`examples/Plots/SolarRadiationPressure.png`.
-
 Full Code
 ---------
 
