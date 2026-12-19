@@ -7,6 +7,7 @@
 #include "MEEDynamics.h"
 #include "ThrusterModels.h"
 #include "PinesGravityModel.h"
+#include "SolarRadiationPressure.h"
 #include "VectorFunctions/ASSET_VectorFunctions.h"
 #include "pch.h"
 
