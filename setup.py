@@ -5,15 +5,31 @@ import re
 import sys
 import platform
 import subprocess
+from pathlib import Path
 
 from setuptools import setup, Extension
 from setuptools.command.build_ext import build_ext
-from distutils.version import LooseVersion
+
+ROOT = Path(__file__).resolve().parent
+
+
+def read_version():
+    text = (ROOT / "CMakeLists.txt").read_text()
+    match = re.search(r"project\(ASSET VERSION ([\d.]+)", text)
+    if match is None:
+        raise RuntimeError("Could not find ASSET version in CMakeLists.txt")
+    return match.group(1)
+
+
+def version_tuple(version):
+    return tuple(int(part) for part in re.findall(r"\d+", version))
+
 
 class CMakeExtension(Extension):
     def __init__(self, name, sourcedir=""):
         Extension.__init__(self, name, sources=[])
         self.sourcedir = os.path.abspath(sourcedir)
+
 
 class CMakeBuild(build_ext):
     def run(self):
@@ -55,14 +71,13 @@ class CMakeBuild(build_ext):
         if "GITHUB_WORKSPACE" in os.environ:
             build_args += ["--", "-j1"]
         elif platform.system() != "Windows":
-            # build_args += ["--", "-j{}".format(int(0.5 * multiprocessing.cpu_count()))]
             build_args += ["--", "-j4"]
 
         if platform.system() == "Windows":
             cmake_args += [
                 "-DCMAKE_LIBRARY_OUTPUT_DIRECTORY_{}={}".format(cfg.upper(), extdir)
             ]
-            if sys.maxsize > 2 ** 32:
+            if sys.maxsize > 2**32:
                 cmake_args += ["-A", "x64"]
             build_args += ["--", "/m"]
         else:
@@ -83,12 +98,8 @@ class CMakeBuild(build_ext):
 
 
 setup(
-    name="asset_asrl",
     version=read_version(),
-    author="Alabama ASRL",
-    description="High-speed, extensible, object-oriented trajectory design and optimization",
-    long_description="",
     ext_modules=[CMakeExtension("asset")],
-    cmdclass=dict(build_ext=CMakeBuild),
+    cmdclass={"build_ext": CMakeBuild},
     zip_safe=False,
 )
