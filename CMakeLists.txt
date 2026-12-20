@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(ASSET VERSION 0.5.2 LANGUAGES C CXX)
+project(ASSET VERSION 0.5.2 LANGUAGES CXX)
 set(CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/cmake")
 
 set( CMAKE_MESSAGE_LOG_LEVEL "STATUS" )
@@ -221,11 +221,9 @@ include_directories(dep/eigen)
 include_directories(dep/fmt/include)
 include_directories(dep/autodiff)
 
-find_package(Python ${PYVERSION_EXACT} COMPONENTS Interpreter Development REQUIRED)
+add_subdirectory(dep)
 
 set(PYBIND11_CPP_STANDARD -std=c++17)
-set(PYBIND11_FINDPYTHON ON)
-add_subdirectory(dep)
 
 # Set up external dependencies
 find_package(Threads REQUIRED)
@@ -288,8 +286,12 @@ endif()
 find_package(Python ${PYVERSION_EXACT} REQUIRED COMPONENTS Interpreter Development)
 
 # Set dependency variables
-set(INCLUDE_DIRS ${PYBIND11_INCLUDE_DIR} ${MKL_INCLUDE_DIRS} ${AccelerateSparse_INCLUDE_DIRS})
+set(INCLUDE_DIRS ${PYBIND11_INCLUDE_DIR} ${PYTHON_INCLUDE_DIRS} ${MKL_INCLUDE_DIRS} ${AccelerateSparse_INCLUDE_DIRS})
 set(LINK_LIBS ${MKL_LIBRARIES} Threads::Threads ${CMAKE_DL_LIBS} ${AccelerateSparse_LIBRARIES})
+if(WIN32)
+  # v0.5.1 behavior: link ${PYTHON_LIBRARIES} (Linux/macOS keep resolving Python symbols from the interpreter)
+  list(APPEND LINK_LIBS ${PYTHON_LIBRARIES})
+endif()
 
 # Handle OpenMP for Apple
 if (APPLE)
@@ -300,23 +302,9 @@ if (APPLE)
   endif()
 endif()
 
-# Handle Python executable variable 
+# Handle Python executable variable
 if (NOT DEFINED PYTHON_EXECUTABLE)
     set(PYTHON_EXECUTABLE ${Python_EXECUTABLE})
-endif()
-if(DEFINED Python_INCLUDE_DIRS)
-    list(APPEND INCLUDE_DIRS ${Python_INCLUDE_DIRS})    
-elseif(DEFINED PYTHON_INCLUDE_DIRS)
-    list(APPEND INCLUDE_DIRS ${PYTHON_INCLUDE_DIRS})
-endif()
-if (NOT APPLE)
-    # Don't directly link with python library on mac and instead rely on -undefined dynamic_lookup 
-    # to bind to the python symbols at runtime from the interpreter
-    if(DEFINED Python_LIBRARIES)
-        list(APPEND LINK_LIBS ${Python_LIBRARIES})
-    elseif(DEFINED PYTHON_LIBRARIES)
-        list(APPEND LINK_LIBS ${PYTHON_LIBRARIES})
-    endif()
 endif()
 
 if(UNIX)
@@ -348,7 +336,7 @@ if(UNIX AND NOT APPLE)  # Linux (shared or static)
   if(ASSET_NO_UNDEFINED)
     list(APPEND LINKER_FLAGS "-Wl,--no-undefined")
   endif()
-  list(APPEND LINKER_FLAGS
+  list(APPEND LINK_LIBS
        -Wl,--start-group
        ${_mkl_libs}
        -Wl,--end-group)
