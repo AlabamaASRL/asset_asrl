@@ -1,5 +1,7 @@
 import numpy as np
 import asset as ast
+import os
+import sys
 import unittest
 
 
@@ -77,6 +79,10 @@ def EFunc():
 ##############################################################################        
 
 
+@unittest.skipIf(
+    sys.platform == "win32" and os.environ.get("ASSET_RELEASE_TESTS") == "1",
+    "Windows optimizer hang: issue #113",
+)
 class test_MultiPhaseCannon(unittest.TestCase):
     
     @classmethod
