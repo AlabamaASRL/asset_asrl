@@ -11,9 +11,19 @@ on:
         description: Package version to publish
         required: true
         type: string
+      release_notes:
+        description: Description for the GitHub release
+        required: true
+        type: string
+      github_release_only:
+        description: Version is already on PyPI; create only the GitHub release
+        required: true
+        type: boolean
+        default: false
 
 permissions:
   actions: read
+  contents: write
   id-token: write
 
 jobs:
@@ -21,12 +31,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Verify source workflow run
+        id: source
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ inputs.run_id }}
+          RELEASE_VERSION: ${{ inputs.version }}
+          RELEASE_NOTES: ${{ inputs.release_notes }}
         run: |
           [[ "$RUN_ID" =~ ^[0-9]+$ ]] || { echo "Invalid run ID" >&2; exit 1; }
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" |
+          [[ "$RELEASE_NOTES" =~ [^[:space:]] ]] || { echo "Release notes are required" >&2; exit 1; }
+          tag="v$RELEASE_VERSION"
+          git check-ref-format "refs/tags/$tag"
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID")
+          echo "$run" |
             jq -e --arg repo "$GITHUB_REPOSITORY" '
               .path == ".github/workflows/wheels.yml" and
               .event == "workflow_dispatch" and
@@ -35,6 +52,12 @@ jobs:
               .repository.full_name == $repo and
               .head_repository.full_name == $repo
             ' > /dev/null
+          gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag" |
+            jq -e --arg ref "refs/tags/$tag" 'all(.[]; .ref != $ref)' > /dev/null || {
+              echo "Release tag already exists or could not be checked" >&2
+              exit 1
+            }
+          echo "sha=$(echo "$run" | jq -r '.head_sha')" >> "$GITHUB_OUTPUT"
 
       - name: Download wheels
         uses: actions/download-artifact@v4
@@ -71,5 +94,49 @@ jobs:
               print(f"Verified {wheel.name}")
           PY
 
+      - name: Verify published PyPI wheels
+        if: ${{ inputs.github_release_only }}
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          python - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          from urllib.parse import quote
+          from urllib.request import urlopen
+
+          version = quote(os.environ["RELEASE_VERSION"], safe="")
+          with urlopen(f"https://pypi.org/pypi/asset-asrl/{version}/json", timeout=30) as response:
+              published = json.load(response)
+          hashes = {item["filename"]: item["digests"]["sha256"] for item in published["urls"]}
+          for wheel in Path("dist").glob("*.whl"):
+              digest = hashlib.sha256()
+              with wheel.open("rb") as f:
+                  for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                      digest.update(chunk)
+              if hashes.get(wheel.name) != digest.hexdigest():
+                  raise SystemExit(f"{wheel.name}: missing from PyPI or hash does not match")
+              print(f"Matched {wheel.name} on PyPI")
+          PY
+
       - name: Publish to PyPI
+        if: ${{ !inputs.github_release_only }}
         uses: pypa/gh-action-pypi-publish@release/v1
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ inputs.version }}
+          RELEASE_NOTES: ${{ inputs.release_notes }}
+          SOURCE_SHA: ${{ steps.source.outputs.sha }}
+        run: |
+          tag="v$RELEASE_VERSION"
+          gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" \
+            -f "ref=refs/tags/$tag" -f "sha=$SOURCE_SHA" > /dev/null
+          gh release create "$tag" dist/*.whl \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --title "Version $RELEASE_VERSION" \
+            --notes "$RELEASE_NOTES"
