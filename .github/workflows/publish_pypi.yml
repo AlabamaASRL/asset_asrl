@@ -11,10 +11,6 @@ on:
         description: Package version to publish
         required: true
         type: string
-      release_notes:
-        description: Description for the GitHub release
-        required: true
-        type: string
       github_release_only:
         description: Version is already on PyPI; create only the GitHub release
         required: true
@@ -36,10 +32,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ inputs.run_id }}
           RELEASE_VERSION: ${{ inputs.version }}
-          RELEASE_NOTES: ${{ inputs.release_notes }}
         run: |
           [[ "$RUN_ID" =~ ^[0-9]+$ ]] || { echo "Invalid run ID" >&2; exit 1; }
-          [[ "$RELEASE_NOTES" =~ [^[:space:]] ]] || { echo "Release notes are required" >&2; exit 1; }
           tag="v$RELEASE_VERSION"
           git check-ref-format "refs/tags/$tag"
           run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID")
@@ -129,14 +123,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_VERSION: ${{ inputs.version }}
-          RELEASE_NOTES: ${{ inputs.release_notes }}
           SOURCE_SHA: ${{ steps.source.outputs.sha }}
         run: |
           tag="v$RELEASE_VERSION"
           gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" \
             -f "ref=refs/tags/$tag" -f "sha=$SOURCE_SHA" > /dev/null
-          gh release create "$tag" dist/*.whl \
+          release_url=$(gh release create "$tag" dist/*.whl \
             --repo "$GITHUB_REPOSITORY" \
             --verify-tag \
             --title "Version $RELEASE_VERSION" \
-            --notes "$RELEASE_NOTES"
+            --generate-notes \
+            --draft)
+          echo "Draft release: $release_url"
+          echo "[Review draft release]($release_url)" >> "$GITHUB_STEP_SUMMARY"
