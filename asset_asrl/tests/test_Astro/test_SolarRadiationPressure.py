@@ -1,3 +1,19 @@
+"""Validation tests for the native cannonball SRP vector function.
+
+The independent reference model used here is
+
+    a = P_1AU * Cr * (A/m) * AU**2 * r / |r|**3
+
+References:
+
+* Montenbruck and Gill, *Satellite Orbits: Models, Methods, and
+  Applications*, Springer, 2000, Section 3.4 (solar radiation pressure).
+* Orekit ``SolarRadiationPressure`` API:
+  https://www.orekit.org/site-orekit-latest/apidocs/org/orekit/forces/radiation/SolarRadiationPressure.html
+* ASSET SRP implementation:
+  ``src/Astro/SolarRadiationPressure.cpp``.
+"""
+
 import unittest
 
 import numpy as np
@@ -18,6 +34,9 @@ class TestSolarRadiationPressure(unittest.TestCase):
     def expected_acceleration(position, area_mass, coefficient,
                               pressure_1au=4.56e-6,
                               astronomical_unit=c.AU):
+        # This is deliberately independent of the native implementation.
+        # Keeping the reference equation in the test prevents a shared
+        # implementation mistake from making the test pass.
         position = np.asarray(position, dtype=float)
         radius = np.linalg.norm(position)
         scale = (pressure_1au * coefficient * area_mass *
@@ -25,6 +44,7 @@ class TestSolarRadiationPressure(unittest.TestCase):
         return scale * position / radius**3
 
     def test_one_au_acceleration(self):
+        # At one AU, the AU^2 / r^3 factor reduces to 1 / AU^1.
         model = asset.Astro.SolarRadiationPressure(0.02, coefficient=1.3)
         acceleration = model.acceleration([c.AU, 0.0, 0.0])
         self.assertAlmostEqual(acceleration[0], 4.56e-6 * 0.02 * 1.3)
@@ -32,12 +52,14 @@ class TestSolarRadiationPressure(unittest.TestCase):
         self.assertAlmostEqual(acceleration[2], 0.0)
 
     def test_inverse_square_scaling(self):
+        # Doubling the Sun-spacecraft distance must reduce SRP by four.
         model = asset.Astro.SolarRadiationPressure(0.02)
         one_au = model.acceleration([c.AU, 0.0, 0.0])[0]
         two_au = model.acceleration([2.0 * c.AU, 0.0, 0.0])[0]
         self.assertAlmostEqual(two_au, one_au / 4.0)
 
     def test_arbitrary_position_matches_analytical_model(self):
+        # Exercise all Cartesian components and a non-axis-aligned direction.
         model = asset.Astro.SolarRadiationPressure(
             0.037, coefficient=1.27
         )
@@ -49,6 +71,8 @@ class TestSolarRadiationPressure(unittest.TestCase):
         )
 
     def test_custom_pressure_and_astronomical_unit(self):
+        # Verify that the configurable physical constants affect the result
+        # through the documented scale factor.
         area_mass = 0.025
         coefficient = 1.1
         pressure = 5.0e-6
@@ -69,6 +93,8 @@ class TestSolarRadiationPressure(unittest.TestCase):
         )
 
     def test_jacobian_matches_analytical_model(self):
+        # Differentiating K*r/r^3 gives:
+        # d(a)/d(r) = K * (I/r^3 - 3*r*r^T/r^5).
         area_mass = 0.031
         coefficient = 1.2
         model = asset.Astro.SolarRadiationPressure(
@@ -93,17 +119,20 @@ class TestSolarRadiationPressure(unittest.TestCase):
         )
 
     def test_expression_derivative(self):
+        # Check the VectorFunction composition path used by ASSET ODEs.
         model = asset.Astro.SolarRadiationPressure(0.02)
         position = asset.VectorFunctions.Arguments(3)
         value = model(position).compute(np.array([c.AU, 0.0, 0.0]))
         self.assertAlmostEqual(value[0], 4.56e-6 * 0.02)
 
     def test_rejects_zero_radius(self):
+        # The model is singular at the Sun center and must fail explicitly.
         model = asset.Astro.SolarRadiationPressure(0.02)
         with self.assertRaises(ValueError):
             model.acceleration([0.0, 0.0, 0.0])
 
     def test_rejects_invalid_parameters(self):
+        # Constructor validation protects the precomputed SRP scale factor.
         invalid_parameters = [
             {"area_mass": -1.0},
             {"area_mass": 0.02, "coefficient": -0.1},
