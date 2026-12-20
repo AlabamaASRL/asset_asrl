@@ -8,21 +8,8 @@ import subprocess
 
 from setuptools import setup, Extension
 from setuptools.command.build_ext import build_ext
-from pathlib import Path
-import multiprocessing
+from distutils.version import LooseVersion
 
-ROOT = Path(__file__).resolve().parent
-
-def read_version():
-    text = (ROOT / "CMakeLists.txt").read_text()
-    match = re.search(r"project\(ASSET VERSION ([\d.]+)", text)
-    if match is None:
-        raise RuntimeError("Could not find ASSET version in CMakeLists.txt")
-    return match.group(1)
-
-def version_tuple(version):
-    return tuple(int(part) for part in re.findall(r"\d+", version))
-    
 class CMakeExtension(Extension):
     def __init__(self, name, sourcedir=""):
         Extension.__init__(self, name, sources=[])
