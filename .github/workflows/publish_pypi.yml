@@ -1,0 +1,78 @@
+name: Publish wheels to PyPI
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Successful wheels workflow run ID
+        required: true
+        type: string
+      version:
+        description: Package version to publish
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/asset-asrl
+    steps:
+      - name: Verify source workflow run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]] || { echo "Invalid run ID" >&2; exit 1; }
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" |
+            jq -e --arg repo "$GITHUB_REPOSITORY" '
+              .path == ".github/workflows/wheels.yml" and
+              .event == "workflow_dispatch" and
+              .status == "completed" and
+              .conclusion == "success" and
+              .repository.full_name == $repo and
+              .head_repository.full_name == $repo
+            ' > /dev/null
+
+      - name: Download wheels
+        uses: actions/download-artifact@v4
+        with:
+          name: all-wheels
+          path: dist
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.run_id }}
+
+      - name: Verify wheel metadata
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          python - <<'PY'
+          import email
+          import os
+          from pathlib import Path
+          import re
+          import zipfile
+
+          version = os.environ["RELEASE_VERSION"]
+          files = list(Path("dist").iterdir())
+          if not files or any(not f.is_file() or f.suffix != ".whl" for f in files):
+              raise SystemExit("Expected only wheel files in the all-wheels artifact")
+          for wheel in files:
+              with zipfile.ZipFile(wheel) as archive:
+                  metadata = [n for n in archive.namelist() if n.endswith(".dist-info/METADATA")]
+                  if len(metadata) != 1:
+                      raise SystemExit(f"{wheel.name}: expected one METADATA file")
+                  info = email.message_from_bytes(archive.read(metadata[0]))
+                  name = re.sub(r"[-_.]+", "-", info.get("Name", "")).lower()
+                  if name != "asset-asrl" or info.get("Version") != version:
+                      raise SystemExit(f"{wheel.name}: unexpected package name or version")
+              print(f"Verified {wheel.name}")
+          PY
+
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
