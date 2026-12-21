@@ -144,7 +144,7 @@ On a 6 core i7-9750H laptop, with 64 LGL5 segments, this problem converges in 12
 The final objective value is 58.80819. A plot and animation of the converged trajectory can be seen below.
 
 
-.. plot:: ../../examples/CartPole.py
+.. plot:: ../examples/CartPole.py
    :include-source:
 
 References
