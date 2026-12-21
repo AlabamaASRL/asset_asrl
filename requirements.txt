@@ -6,3 +6,4 @@ spiceypy
 breathe
 exhale
 pyflakes
+matplotlib
