@@ -11,16 +11,34 @@ except ImportError:  # pragma: no cover
     astro = None
 
 
-GRAIL_FILE = (
-    Path(__file__).resolve().parents[1]
-    / "native"
-    / "data"
-    / "jggrx_0660b_sha.tab"
-)
+def find_grail_file(start_path=None):
+    """Locate the repository GRAIL coefficient file by searching ancestors."""
+    start = (
+        Path(start_path).resolve()
+        if start_path is not None
+        else Path(__file__).resolve()
+    )
+    if start.is_file():
+        start = start.parent
+
+    for candidate in (start, *start.parents):
+        grail_file = (
+            candidate
+            / "native"
+            / "data"
+            / "jggrx_0660b_sha.tab"
+        )
+        if grail_file.is_file():
+            return grail_file
+    return None
+
+
+GRAIL_FILE = find_grail_file()
 
 
 class TestRepositoryGrailCoefficients(unittest.TestCase):
     def test_repository_file_metadata_and_records(self):
+        self.assertIsNotNone(GRAIL_FILE, "GRAIL coefficient file not found")
         self.assertTrue(GRAIL_FILE.is_file(), GRAIL_FILE)
 
         text = GRAIL_FILE.read_text(encoding="ascii")
@@ -42,7 +60,10 @@ class TestRepositoryGrailCoefficients(unittest.TestCase):
         self.assertEqual(records[-1][0].strip(), "660")
         self.assertEqual(records[-1][1].strip(), "660")
 
-    @unittest.skipIf(astro is None, "ASSET native Astro module is unavailable")
+    @unittest.skipIf(
+        astro is None or GRAIL_FILE is None,
+        "ASSET native Astro module or GRAIL coefficient file is unavailable",
+    )
     def test_pines_reads_repository_file(self):
         field = astro.PinesGravity(
             str(GRAIL_FILE),
