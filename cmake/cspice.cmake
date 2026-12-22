@@ -2,6 +2,7 @@ include(FetchContent)
 
 # Build CSPICE into the extension so the wheel needs no separate CSPICE DLL.
 set(CSPICE_SOURCE_DIR "" CACHE PATH "Existing N0067 CSPICE toolkit source directory")
+# Set both source and patch paths to configure without network access.
 if(NOT CSPICE_SOURCE_DIR)
   set(_cspice_base "https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_N0067/C")
   if(WIN32 AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|amd64|x86_64)$")
@@ -31,15 +32,24 @@ if(NOT EXISTS "${CSPICE_SOURCE_DIR}/src/cspice/furnsh_c.c")
 endif()
 
 # Reuse the pinned SpiceyPy compatibility patches for modern compilers.
-set(_cspice_patches "${CMAKE_BINARY_DIR}/CspiceCommon.cmake")
-file(DOWNLOAD
-  "https://raw.githubusercontent.com/AndrewAnnex/cspice-cmake-spiceypy/a1e20614eb91abb23c05e1b80f5ab7815df6f677/cmake/CspiceCommon.cmake"
-  "${_cspice_patches}"
-  EXPECTED_HASH "SHA256=1f5d1ccdc2348dacce191511c0f1467a6dbc7a96fda6c8270649c4721ba3ba41"
-  TLS_VERIFY ON STATUS _cspice_patch_status)
-list(GET _cspice_patch_status 0 _cspice_patch_code)
-if(NOT _cspice_patch_code EQUAL 0)
-  message(FATAL_ERROR "Could not download CSPICE compatibility patches: ${_cspice_patch_status}")
+set(CSPICE_COMPAT_PATCH_FILE "" CACHE FILEPATH
+  "Local CspiceCommon.cmake; if unset, download the pinned compatibility patch")
+if(CSPICE_COMPAT_PATCH_FILE)
+  if(NOT EXISTS "${CSPICE_COMPAT_PATCH_FILE}")
+    message(FATAL_ERROR "CSPICE_COMPAT_PATCH_FILE does not exist: ${CSPICE_COMPAT_PATCH_FILE}")
+  endif()
+  set(_cspice_patches "${CSPICE_COMPAT_PATCH_FILE}")
+else()
+  set(_cspice_patches "${CMAKE_BINARY_DIR}/CspiceCommon.cmake")
+  file(DOWNLOAD
+    "https://raw.githubusercontent.com/AndrewAnnex/cspice-cmake-spiceypy/a1e20614eb91abb23c05e1b80f5ab7815df6f677/cmake/CspiceCommon.cmake"
+    "${_cspice_patches}"
+    EXPECTED_HASH "SHA256=1f5d1ccdc2348dacce191511c0f1467a6dbc7a96fda6c8270649c4721ba3ba41"
+    TLS_VERIFY ON STATUS _cspice_patch_status)
+  list(GET _cspice_patch_status 0 _cspice_patch_code)
+  if(NOT _cspice_patch_code EQUAL 0)
+    message(FATAL_ERROR "Could not download CSPICE compatibility patches: ${_cspice_patch_status}")
+  endif()
 endif()
 include("${_cspice_patches}")
 set(_cspice_work "${CMAKE_BINARY_DIR}/cspice-src")
