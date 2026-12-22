@@ -156,16 +156,14 @@ target_link_libraries(asset PUBLIC optimalcontrol)
 target_link_libraries(asset PUBLIC vectorfunctions)
 target_link_libraries(asset PUBLIC astro)
 target_link_libraries(asset PUBLIC asset_extensions)
-if(CSPICE_LIBRARY)
-  target_link_libraries(asset PUBLIC ${CSPICE_LIBRARY})
-endif()
+target_link_libraries(asset PRIVATE utils cspice)
 
 target_include_directories(asset PRIVATE ${INCLUDE_DIRS})
 target_link_libraries(asset PRIVATE ${LINK_LIBS})
 #set_target_properties(asset PROPERTIES CXX_VISIBILITY_PRESET hidden)
 
 if(UNIX)
-    set_target_properties(asset PROPERTIES LINK_FLAGS ${LINKER_FLAGS})
+    target_link_options(asset PRIVATE ${LINKER_FLAGS})
 endif()
 
 
@@ -194,13 +192,4 @@ if(PYTHON_LOCAL_INSTALL_DIR)
                     COMMENT "Copied asset_asrl to ${PYTHON_LOCAL_INSTALL_DIR}")
 
 endif()
-
-
-    
-
-
-
-
-    
-
 
