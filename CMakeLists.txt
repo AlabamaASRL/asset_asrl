@@ -1,86 +1,371 @@
-include(FetchContent)
+cmake_minimum_required(VERSION 3.16)
+project(ASSET VERSION 0.5.2.1 LANGUAGES CXX)
+set(CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/cmake")
 
-# Build CSPICE into the extension so the wheel needs no separate CSPICE DLL.
-set(CSPICE_SOURCE_DIR "" CACHE PATH "Existing N0067 CSPICE toolkit source directory")
-# Set both source and patch paths to configure without network access.
-if(NOT CSPICE_SOURCE_DIR)
-  set(_cspice_base "https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_N0067/C")
-  if(WIN32 AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|amd64|x86_64)$")
-    set(_cspice_package "PC_Windows_VisualC_64bit/packages/cspice.zip")
-    set(_cspice_hash "98d60b814b412fa55294aeaaeb7dab46d849cc87a8b709ffe835d08de17625dc")
-  elseif(APPLE AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64|ARM64)$")
-    set(_cspice_package "MacM1_OSX_clang_64bit/packages/cspice.tar.Z")
-    set(_cspice_hash "0deae048443e11ca4d093cac651d9785d4f2594631a183d85a3d58949f4d0aa9")
-  elseif(APPLE AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$")
-    set(_cspice_package "MacIntel_OSX_AppleC_64bit/packages/cspice.tar.Z")
-    set(_cspice_hash "6f4980445fee4d363dbce6f571819f4a248358d2c1bebca47e0743eedfe9935e")
-  elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$")
-    set(_cspice_package "PC_Linux_GCC_64bit/packages/cspice.tar.Z")
-    set(_cspice_hash "60a95b51a6472f1afe7e40d77ebdee43c12bb5b8823676ccc74692ddfede06ce")
-  else()
-    message(FATAL_ERROR "No CSPICE toolkit configured for ${CMAKE_SYSTEM_NAME}/${CMAKE_SYSTEM_PROCESSOR}. Set CSPICE_SOURCE_DIR to an appropriate N0067 toolkit.")
-  endif()
-  FetchContent_Declare(cspice_download
-    URL "${_cspice_base}/${_cspice_package}"
-    URL_HASH "SHA256=${_cspice_hash}")
-  FetchContent_MakeAvailable(cspice_download)
-  set(CSPICE_SOURCE_DIR "${cspice_download_SOURCE_DIR}")
+set( CMAKE_MESSAGE_LOG_LEVEL "STATUS" )
+################################################################################
+################## Includes ####################################################
+################################################################################
+
+include(cmake/git-submodule-init.cmake)
+include(cmake/git-submodule-update.cmake)
+
+
+################################################################################
+############### Warnings and Errors ############################################
+################################################################################
+
+if(${CMAKE_SOURCE_DIR} STREQUAL ${CMAKE_BINARY_DIR})
+  message(FATAL_ERROR "In-source builds not allowed. Please make a new directory (called a build directory) and run CMake from there. You may need to remove CMakeCache.txt.")
 endif()
 
-if(NOT EXISTS "${CSPICE_SOURCE_DIR}/src/cspice/furnsh_c.c")
-  message(FATAL_ERROR "CSPICE_SOURCE_DIR must contain the N0067 toolkit, including src/cspice/furnsh_c.c")
+if(NOT WIN32)
+  if(${CMAKE_CXX_COMPILER_ID} STREQUAL "Clang")
+      set(CMAKE_EXE_LINKER_FLAGS "-fuse-ld=lld")
+  endif()
 endif()
 
-# Reuse the pinned SpiceyPy compatibility patches for modern compilers.
-set(CSPICE_COMPAT_PATCH_FILE "" CACHE FILEPATH
-  "Local CspiceCommon.cmake; if unset, download the pinned compatibility patch")
-if(CSPICE_COMPAT_PATCH_FILE)
-  if(NOT EXISTS "${CSPICE_COMPAT_PATCH_FILE}")
-    message(FATAL_ERROR "CSPICE_COMPAT_PATCH_FILE does not exist: ${CSPICE_COMPAT_PATCH_FILE}")
-  endif()
-  set(_cspice_patches "${CSPICE_COMPAT_PATCH_FILE}")
-else()
-  set(_cspice_patches "${CMAKE_BINARY_DIR}/CspiceCommon.cmake")
-  file(DOWNLOAD
-    "https://raw.githubusercontent.com/AndrewAnnex/cspice-cmake-spiceypy/a1e20614eb91abb23c05e1b80f5ab7815df6f677/cmake/CspiceCommon.cmake"
-    "${_cspice_patches}"
-    EXPECTED_HASH "SHA256=1f5d1ccdc2348dacce191511c0f1467a6dbc7a96fda6c8270649c4721ba3ba41"
-    TLS_VERIFY ON STATUS _cspice_patch_status)
-  list(GET _cspice_patch_status 0 _cspice_patch_code)
-  if(NOT _cspice_patch_code EQUAL 0)
-    message(FATAL_ERROR "Could not download CSPICE compatibility patches: ${_cspice_patch_status}")
-  endif()
-endif()
-include("${_cspice_patches}")
-set(_cspice_work "${CMAKE_BINARY_DIR}/cspice-src")
-if(NOT EXISTS "${_cspice_work}/.asset-patched")
-  file(COPY "${CSPICE_SOURCE_DIR}/include" DESTINATION "${_cspice_work}")
-  file(COPY "${CSPICE_SOURCE_DIR}/src/cspice" DESTINATION "${_cspice_work}/src")
-  cspice_apply_patches("${_cspice_work}")
-  set(_cspice_tty_compat
-    "#include \"f2c.h\"\n#ifdef _WIN32\n#include <io.h>\n#define isatty _isatty\n#define fileno _fileno\n#endif")
-  foreach(_cspice_crt_file
-      "${_cspice_work}/src/cspice/err.c"
-      "${_cspice_work}/src/cspice/s_paus.c")
-    if(EXISTS "${_cspice_crt_file}")
-      file(READ "${_cspice_crt_file}" _cspice_crt_contents)
-      string(REPLACE "#include \"f2c.h\"" "${_cspice_tty_compat}" _cspice_crt_contents "${_cspice_crt_contents}")
-      file(WRITE "${_cspice_crt_file}" "${_cspice_crt_contents}")
+
+################################################################################
+############### Build Settings #################################################
+################################################################################
+
+
+set(LINK_TIME_OPT FALSE)          ### DO LTO - Recommended for full release
+set(CLANG_MAX_INLINE_DEPTH 225)
+#set(BUILD_ASSET_WHEEL TRUE)      ### CI Build for generic wheels
+#set(BUILD_SPHINX_DOCS TRUE)      
+
+
+################################################################################
+##########################  Set Compiler Flags  ################################
+################################################################################
+
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+
+
+# Release Flags
+list(APPEND RELEASE_FLAGS "-O2")
+
+
+## Generic Binary Flags
+if(BUILD_ASSET_WHEEL)
+  if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64|ARM64)$")
+    list(APPEND RELEASE_FLAGS "-march=armv8-a+simd")
+  elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+    #list(APPEND RELEASE_FLAGS "-mcx16;-mpopcnt;-msse3;-msse4.1;-msse4.2;-mssse3;-mavx;-mavx2;-mbmi;-mbmi2;-mf16c;-mfma;-mlzcnt;-mmovbe;-mxsave")
+    # x86-64-v3 flags written out for older compilers
+    list(APPEND RELEASE_FLAGS "-mcx16")
+    list(APPEND RELEASE_FLAGS "-mpopcnt")
+    list(APPEND RELEASE_FLAGS "-msse3")
+    list(APPEND RELEASE_FLAGS "-msse4.1")
+    list(APPEND RELEASE_FLAGS "-msse4.2")
+    list(APPEND RELEASE_FLAGS "-mssse3")
+    list(APPEND RELEASE_FLAGS "-mavx")
+    list(APPEND RELEASE_FLAGS "-mavx2")
+    list(APPEND RELEASE_FLAGS "-mbmi")
+    list(APPEND RELEASE_FLAGS "-mbmi2")
+    list(APPEND RELEASE_FLAGS "-mf16c")
+    list(APPEND RELEASE_FLAGS "-mfma")
+    list(APPEND RELEASE_FLAGS "-mlzcnt")
+    list(APPEND RELEASE_FLAGS "-mmovbe")
+    list(APPEND RELEASE_FLAGS "-mxsave")
+
+    # Windows runs out of ram with LINK_TIME_OPT on gh-actions
+    if(NOT WIN32)
+        list(APPEND RELEASE_FLAGS "-mtune=skylake")
     endif()
-  endforeach()
-  file(WRITE "${_cspice_work}/.asset-patched" "")
+  else()
+    list(APPEND RELEASE_FLAGS "-march=native")
+    message(WARNING "Unknown architecture ${CMAKE_SYSTEM_PROCESSOR}, using -march=native")
+  endif()
+    set(LINK_TIME_OPT TRUE)   ### DO LTO - Recommended for full release
+    set(CLANG_MAX_INLINE_DEPTH 400)
+    
+else()
+    list(APPEND RELEASE_FLAGS "-march=native")
+    if(NOT WIN32)
+        list(APPEND RELEASE_FLAGS "-mtune=native")
+    endif()
 endif()
 
-enable_language(C)
-file(GLOB _cspice_sources "${_cspice_work}/src/cspice/*.c")
-add_library(cspice STATIC ${_cspice_sources})
-target_include_directories(cspice PRIVATE "${_cspice_work}/include")
-set_target_properties(cspice PROPERTIES C_STANDARD 90 C_STANDARD_REQUIRED ON
-  C_EXTENSIONS ON POSITION_INDEPENDENT_CODE ON C_VISIBILITY_PRESET hidden
-  INTERPROCEDURAL_OPTIMIZATION OFF)
-if(MSVC)
-  target_compile_definitions(cspice PRIVATE _COMPLEX_DEFINED MSDOS OMIT_BLANK_CC NON_ANSI_STDIO)
-else()
-  target_compile_definitions(cspice PRIVATE VOID=void NON_UNIX_STDIO)
-  target_link_libraries(cspice PUBLIC m)
+
+if(WIN32 AND MSVC)
+     list(APPEND RELEASE_FLAGS "/MD")
+     list(APPEND RELEASE_FLAGS "/DNDEBUG")
+     list(APPEND RELEASE_FLAGS "/O2")
+     list(APPEND RELEASE_FLAGS "/Ob2")
+     list(APPEND RELEASE_FLAGS "/arch:AVX2")
+     list(APPEND RELEASE_FLAGS "/fp:fast")
+     list(APPEND RELEASE_FLAGS "/GS-")
+     list(APPEND RELEASE_FLAGS "/Gw")
 endif()
+
+if(NOT WIN32)
+    # Debugging Flags
+    set(DEBUG_FLAGS "-g" "-ggdb3")
+    # Common Flags
+    list(APPEND COMMON_FLAGS "-pthread")
+endif()
+ 
+
+if(LINK_TIME_OPT)
+  if(${CMAKE_CXX_COMPILER_ID} STREQUAL "Clang")
+    if(WIN32)
+        ## clang-cl flag
+        if(BUILD_ASSET_WHEEL)
+            ## Do full LTO for CI builds since it is single threaded anyway
+            list(APPEND RELEASE_FLAGS "-flto=full")
+            list(APPEND RELEASE_FLAGS "/opt:lldltojobs=1")
+        else()
+            list(APPEND RELEASE_FLAGS "-flto=thin")
+            list(APPEND RELEASE_FLAGS "/opt:lldltojobs=8")
+        endif()
+    else()
+        set(CMAKE_INTERPROCEDURAL_OPTIMIZATION ON)
+    endif()
+
+  elseif(${CMAKE_CXX_COMPILER_ID} STREQUAL "GNU")
+    set(CMAKE_INTERPROCEDURAL_OPTIMIZATION ON)
+    set(CMAKE_CXX_COMPILE_OPTIONS_IPO ${CMAKE_CXX_COMPILE_OPTIONS_IPO} -flto=1)
+  endif()
+
+else()
+  set(CMAKE_INTERPROCEDURAL_OPTIMIZATION OFF)
+endif()
+
+
+
+list(APPEND COMMON_FLAGS "$<$<STREQUAL:${CMAKE_CXX_COMPILER_ID},Clang>:-mllvm>")
+list(APPEND COMMON_FLAGS "$<$<STREQUAL:${CMAKE_CXX_COMPILER_ID},Clang>:-inline-threshold=${CLANG_MAX_INLINE_DEPTH}>")
+
+
+
+if(${CMAKE_CXX_COMPILER_ID} STREQUAL "GNU" AND FALSE)
+    list(APPEND RELEASE_FLAGS "-finline-limit=1000")
+    list(APPEND RELEASE_FLAGS "--param=inline-unit-growth=500")    #40,40
+    list(APPEND RELEASE_FLAGS "--param=early-inlining-insns=50")   #14,14
+    list(APPEND RELEASE_FLAGS "--param=large-function-insns=3500") #2700,2700
+    list(APPEND RELEASE_FLAGS "--param=large-function-growth=120") #100,100
+    list(APPEND RELEASE_FLAGS "--param=inline-min-speedup=10")     #30,15
+endif()
+
+
+if(NOT WIN32)
+  list(APPEND RELEASE_FLAGS "-fomit-frame-pointer")
+  list(APPEND RELEASE_FLAGS "-fno-stack-protector")
+  #list(APPEND RELEASE_FLAGS "-fno-stack-clash-protection")
+  #list(APPEND RELEASE_FLAGS "-fcf-protection=none")
+  list(APPEND RELEASE_FLAGS "-fno-asynchronous-unwind-tables")
+  list(APPEND RELEASE_FLAGS "-ffast-math")
+endif()
+ 
+# Combine Flags
+set(COMPILE_FLAGS PUBLIC ${COMMON_FLAGS})
+list(APPEND COMPILE_FLAGS "$<$<OR:$<CONFIG:RELEASE>,$<CONFIG:RELWITHDEBINFO>>:${RELEASE_FLAGS}>")
+list(APPEND COMPILE_FLAGS "$<$<OR:$<CONFIG:DEBUG>,$<CONFIG:RELWITHDEBINFO>>:${DEBUG_FLAGS}>")
+
+
+
+################################################################################
+################## ASSET PREPROCCESSOR MACROS  #################################
+################################################################################
+
+add_definitions(-DEIGEN_INITIALIZE_MATRICES_BY_ZERO) ##NEVER EVER GET RID OF THIS EVER
+add_definitions(-DEIGEN_DONT_PARALLELIZE) ##NEVER EVER GET RID OF THIS EVER
+
+
+add_definitions(-DASSET_DEFAULT_QP_THREADS=8) ## no spaces between = !!!! otherwise it is set to one
+add_definitions(-DASSET_DEFAULT_FUNC_THREADS=16) ## no spaces between = !!!! otherwise it is set to one
+
+###  initial size of asset arena memory allocator in number of doubles/superscalars
+add_definitions(-DASSET_DEFAULT_ARENA_SIZE=256) ## no spaces between = !!!! otherwise it is set to one
+
+### Comment out to roll back to old memory allocator. We will get rid of this once confident in arena
+add_definitions(-DASSET_MEMORYMAN)
+
+add_definitions(-DASSET_COMPILERVERSION="${CMAKE_CXX_COMPILER_VERSION}")
+add_definitions(-DASSET_VERSIONSTRING="${CMAKE_PROJECT_VERSION}")
+add_definitions(-DASSET_COMPILERSTRING="${CMAKE_CXX_COMPILER_ID}")
+add_definitions(-DASSET_COMPILERVERSION="${CMAKE_CXX_COMPILER_VERSION}")
+add_definitions(-DASSET_OS="${CMAKE_SYSTEM_NAME}")
+add_definitions(-DASSET_OSVERSION="${CMAKE_SYSTEM_VERSION}")
+add_definitions(-DFMT_HEADER_ONLY)
+
+if(WIN32)
+## See : https://developercommunity.visualstudio.com/t/Access-violation-in-_Thrd_yield-after-up/10664660#T-N10669129-N10678728
+add_definitions(-D_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR)
+endif()
+
+
+
+################################################################################
+###################### Find and set our dependencies ###########################
+################################################################################
+
+# Set up submodule dependencies
+include_directories(dep/eigen)
+include_directories(dep/fmt/include)
+include_directories(dep/autodiff)
+
+add_subdirectory(dep)
+
+set(PYBIND11_CPP_STANDARD -std=c++17)
+
+# Set up external dependencies
+find_package(Threads REQUIRED)
+
+if(UNIX AND NOT APPLE)
+  # find_package(OpenMP REQUIRED)
+  if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    list(APPEND COMPILE_FLAGS "-fopenmp=libiomp5")
+  elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU")
+    list(APPEND COMPILE_FLAGS "-fopenmp")
+  endif()
+elseif(APPLE)
+  if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    if(CMAKE_CXX_COMPILER_ID MATCHES "AppleClang")
+      set(LIBOMP_PREFIX "" CACHE PATH "Path to Homebrew libomp")
+      if(NOT LIBOMP_PREFIX)
+        if(DEFINED ENV{LIBOMP_PREFIX})
+          set(LIBOMP_PREFIX "$ENV{LIBOMP_PREFIX}")
+        else()
+          execute_process(COMMAND brew --prefix libomp
+            OUTPUT_VARIABLE LIBOMP_PREFIX OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+        endif()
+      endif()
+      if(NOT LIBOMP_PREFIX)
+        set(LIBOMP_PREFIX "/opt/homebrew/opt/libomp")
+      endif()
+      include_directories("${LIBOMP_PREFIX}/include")
+      link_directories("${LIBOMP_PREFIX}/lib")
+      list(APPEND COMPILE_FLAGS "-Xclang" "-fopenmp")
+      list(APPEND OpenMP_CXX_FLAGS "-lomp")
+    else()
+      find_package(OpenMP REQUIRED)
+      list(APPEND COMPILE_FLAGS "-fopenmp" "-Wno-elaborated-enum-base")
+      list(APPEND OpenMP_CXX_FLAGS "-lomp")
+    endif()
+  endif()
+endif()
+
+if(APPLE)
+  find_package(AccelerateSparse REQUIRED)
+  add_compile_definitions(USE_ACCELERATE_SPARSE)
+else()
+  find_package(MKL REQUIRED)
+endif()
+
+find_package(Python ${PYVERSION_EXACT} REQUIRED COMPONENTS Interpreter Development)
+
+# Set dependency variables
+set(INCLUDE_DIRS ${PYBIND11_INCLUDE_DIR} ${PYTHON_INCLUDE_DIRS} ${MKL_INCLUDE_DIRS} ${AccelerateSparse_INCLUDE_DIRS})
+set(LINK_LIBS ${MKL_LIBRARIES} Threads::Threads ${CMAKE_DL_LIBS} ${AccelerateSparse_LIBRARIES})
+if(WIN32)
+  # v0.5.1 behavior: link ${PYTHON_LIBRARIES} (Linux/macOS keep resolving Python symbols from the interpreter)
+  list(APPEND LINK_LIBS ${PYTHON_LIBRARIES})
+endif()
+
+# Handle OpenMP for Apple
+if (APPLE)
+  if(CMAKE_CXX_COMPILER_ID MATCHES "AppleClang")
+    list(APPEND LINK_LIBS ${OpenMP_CXX_FLAGS})
+  else()
+    list(APPEND LINK_LIBS OpenMP::OpenMP_CXX)
+  endif()
+endif()
+
+# Handle Python executable variable
+if (NOT DEFINED PYTHON_EXECUTABLE)
+    set(PYTHON_EXECUTABLE ${Python_EXECUTABLE})
+endif()
+
+if(UNIX)
+  list(APPEND LINK_LIBS m)
+endif()
+
+
+
+################################################################################
+################ Linker Flags ##################################################
+
+# Set linker for Clang after threading detection is complete
+if(NOT WIN32)
+  if(${CMAKE_CXX_COMPILER_ID} STREQUAL "Clang")
+      set(CMAKE_EXE_LINKER_FLAGS "-fuse-ld=lld")
+  endif()
+endif()
+
+if(UNIX AND NOT APPLE)  # Linux (shared or static)
+  set(_mkl_libs ${MKL_LIBRARIES_LIST})
+  list(TRANSFORM _mkl_libs STRIP)
+  list(FILTER _mkl_libs EXCLUDE REGEX "^$")
+
+  separate_arguments(_omp_flags UNIX_COMMAND "${OpenMP_CXX_FLAGS}")
+
+  message(STATUS "MKL link list: [${_mkl_libs}]")
+
+  list(APPEND LINKER_FLAGS ${_omp_flags})
+  if(ASSET_NO_UNDEFINED)
+    list(APPEND LINKER_FLAGS "-Wl,--no-undefined")
+  endif()
+  list(APPEND LINK_LIBS
+       -Wl,--start-group
+       ${_mkl_libs}
+       -Wl,--end-group)
+elseif(APPLE)  # Apple Dynamic and Static Linking
+  list(APPEND LINKER_FLAGS ${OpenMP_CXX_FLAGS})
+  list(APPEND LINKER_FLAGS "-Wl,-bind_at_load")
+  list(APPEND LINKER_FLAGS "-Wl,-undefined,dynamic_lookup")
+else()  # Windows Static Linking
+  list(APPEND LINKER_FLAGS "${OpenMP_CXX_FLAGS}")
+endif()
+
+###########################################################
+######## Find Correct Python Install Location  ############
+
+
+if(NOT PIP_INSTALL)
+  if(WIN32)
+    set(PYTHON_LOCAL_INSTALL_DIR ${Python_SITEARCH})
+    
+  else()
+    execute_process ( COMMAND ${PYTHON_EXECUTABLE} -m site --user-site
+    OUTPUT_VARIABLE PYTHON_SITE_PACKAGES OUTPUT_STRIP_TRAILING_WHITESPACE)
+    set(PYTHON_LOCAL_INSTALL_DIR ${PYTHON_SITE_PACKAGES})
+  endif()
+
+  if(PYTHON_LOCAL_INSTALL_DIR)
+    message(STATUS "ASSET will be installed to " ${PYTHON_LOCAL_INSTALL_DIR})
+  else()
+    message(STATUS "Could not find appropriate install directory")
+  endif()
+endif()
+
+message(STATUS "CMAKE DIR LOC" ${CMAKE_CURRENT_SOURCE_DIR})
+message(STATUS ${OpenMP_CXX_FLAGS})
+message(STATUS ${OpenMP_CXX_LIBRARIES})
+message(STATUS ${PYTHON_EXECUTABLE})
+
+################################################################################
+# Code Directories
+include(cmake/cspice.cmake)
+add_subdirectory(src)
+
+add_subdirectory(extensions)
+
+
+# Documentation
+# READ: pip install sphinx,breathe,furo before trying to build docs
+
+if(BUILD_SPHINX_DOCS)
+  add_subdirectory(doc)
+endif()
+
+add_subdirectory(pypiwheel)
+
+# Formatting
+include(cmake/clang-format.cmake)
