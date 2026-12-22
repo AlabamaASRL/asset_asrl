@@ -53,6 +53,9 @@ list(APPEND RELEASE_FLAGS "-O2")
 
 ## Generic Binary Flags
 if(BUILD_ASSET_WHEEL)
+  if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64|ARM64)$")
+    list(APPEND RELEASE_FLAGS "-march=armv8-a+simd")
+  elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
     #list(APPEND RELEASE_FLAGS "-mcx16;-mpopcnt;-msse3;-msse4.1;-msse4.2;-mssse3;-mavx;-mavx2;-mbmi;-mbmi2;-mf16c;-mfma;-mlzcnt;-mmovbe;-mxsave")
     # x86-64-v3 flags written out for older compilers
     list(APPEND RELEASE_FLAGS "-mcx16")
@@ -75,6 +78,10 @@ if(BUILD_ASSET_WHEEL)
     if(NOT WIN32)
         list(APPEND RELEASE_FLAGS "-mtune=skylake")
     endif()
+  else()
+    list(APPEND RELEASE_FLAGS "-march=native")
+    message(WARNING "Unknown architecture ${CMAKE_SYSTEM_PROCESSOR}, using -march=native")
+  endif()
     set(LINK_TIME_OPT TRUE)   ### DO LTO - Recommended for full release
     set(CLANG_MAX_INLINE_DEPTH 400)
     
@@ -156,13 +163,6 @@ if(NOT WIN32)
   list(APPEND RELEASE_FLAGS "-ffast-math")
 endif()
  
-if(APPLE)
-  list(APPEND COMMON_FLAGS "-Xlinker -undefined")
-  list(APPEND COMMON_FLAGS "-Xlinker dynamic_lookup")
-endif()
-
-
-
 # Combine Flags
 set(COMPILE_FLAGS PUBLIC ${COMMON_FLAGS})
 list(APPEND COMPILE_FLAGS "$<$<OR:$<CONFIG:RELEASE>,$<CONFIG:RELWITHDEBINFO>>:${RELEASE_FLAGS}>")
@@ -206,9 +206,6 @@ endif()
 ###################### Find and set our dependencies ###########################
 ################################################################################
 
-if(APPLE)
-  include(FindPythonEnv)
-endif()
 # Set up submodule dependencies
 include_directories(dep/eigen)
 include_directories(dep/fmt/include)
@@ -225,36 +222,42 @@ if(UNIX AND NOT APPLE)
   # find_package(OpenMP REQUIRED)
   if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     list(APPEND COMPILE_FLAGS "-fopenmp=libiomp5")
-  elseif(CMAKE_CXX_COMPILER_ID MATCHES "GCC")
+  elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU")
     list(APPEND COMPILE_FLAGS "-fopenmp")
   endif()
 elseif(APPLE)
-  if(FALSE)
-    include_directories("/usr/local/opt/llvm/include")
-    link_directories("/usr/local/opt/llvm/lib")
-    set(CMAKE_LIBRARY_PATH /usr/local/opt/llvm/lib ${CMAKE_LIBRARY_PATH})
-    set(CMAKE_LIBRARY_PATH $ENV{MKLROOT}/lib ${CMAKE_LIBRARY_PATH})
-    if(CMAKE_C_COMPILER_ID MATCHES "Clang")
-      set(OpenMP_C "${CMAKE_C_COMPILER}")
-      set(OpenMP_C_FLAGS "-fopenmp=libomp")
-      set(OpenMP_C_LIB_NAMES "libomp")
-      set(OpenMP_libomp_LIBRARY "omp")
-    endif()
-    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-      set(OpenMP_CXX "${CMAKE_CXX_COMPILER}")
-      set(OpenMP_CXX_FLAGS "-fopenmp=libomp")
-      set(OpenMP_CXX_LIB_NAMES "libomp")
-      set(OpenMP_libomp_LIBRARY "omp")
+  if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    if(CMAKE_CXX_COMPILER_ID MATCHES "AppleClang")
+      set(LIBOMP_PREFIX "" CACHE PATH "Path to Homebrew libomp")
+      if(NOT LIBOMP_PREFIX)
+        if(DEFINED ENV{LIBOMP_PREFIX})
+          set(LIBOMP_PREFIX "$ENV{LIBOMP_PREFIX}")
+        else()
+          execute_process(COMMAND brew --prefix libomp
+            OUTPUT_VARIABLE LIBOMP_PREFIX OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+        endif()
+      endif()
+      if(NOT LIBOMP_PREFIX)
+        set(LIBOMP_PREFIX "/opt/homebrew/opt/libomp")
+      endif()
+      include_directories("${LIBOMP_PREFIX}/include")
+      link_directories("${LIBOMP_PREFIX}/lib")
+      list(APPEND COMPILE_FLAGS "-Xclang" "-fopenmp")
+      list(APPEND OpenMP_CXX_FLAGS "-lomp")
+    else()
       find_package(OpenMP REQUIRED)
-      list(APPEND COMPILE_FLAGS ${OpenMP_CXX_FLAGS})
+      list(APPEND COMPILE_FLAGS "-fopenmp" "-Wno-elaborated-enum-base")
+      list(APPEND OpenMP_CXX_FLAGS "-lomp")
     endif()
-
-    
   endif()
-  
 endif()
 
-find_package(MKL REQUIRED)
+if(APPLE)
+  find_package(AccelerateSparse REQUIRED)
+  add_compile_definitions(USE_ACCELERATE_SPARSE)
+else()
+  find_package(MKL REQUIRED)
+endif()
 
 find_package(Python ${PYVERSION_EXACT} REQUIRED COMPONENTS Interpreter Development)
 
@@ -314,8 +317,9 @@ if(UNIX AND NOT APPLE)  # Linux (shared or static)
        ${_mkl_libs}
        -Wl,--end-group)
 elseif(APPLE)  # Apple Dynamic and Static Linking
-
-  list(APPEND LINKER_FLAGS "${OpenMP_CXX_FLAGS} -Xlinker -undefined -Xlinker dynamic_lookup")
+  list(APPEND LINKER_FLAGS ${OpenMP_CXX_FLAGS})
+  list(APPEND LINKER_FLAGS "-Wl,-bind_at_load")
+  list(APPEND LINKER_FLAGS "-Wl,-undefined,dynamic_lookup")
 else()  # Windows Static Linking
   list(APPEND LINKER_FLAGS "${OpenMP_CXX_FLAGS}")
 endif()
@@ -348,6 +352,7 @@ message(STATUS ${PYTHON_EXECUTABLE})
 
 ################################################################################
 # Code Directories
+include(cmake/cspice.cmake)
 add_subdirectory(src)
 
 add_subdirectory(extensions)
