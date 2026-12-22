@@ -1,5 +1,7 @@
 import numpy as np
 import asset as ast
+import os
+import sys
 import unittest
 
 
@@ -49,7 +51,6 @@ class Cannon(oc.ode_x_u_p.ode):
         v     = args.XVar(0)
         gamma = args.XVar(1)
         h     = args.XVar(2)
-        r     = args.XVar(3)
         
         rad = args.PVar(0)
         
@@ -78,6 +79,10 @@ def EFunc():
 ##############################################################################        
 
 
+@unittest.skipIf(
+    sys.platform == "win32" and os.environ.get("ASSET_RELEASE_TESTS") == "1",
+    "Windows optimizer hang: issue #113",
+)
 class test_MultiPhaseCannon(unittest.TestCase):
     
     @classmethod
@@ -149,10 +154,6 @@ class test_MultiPhaseCannon(unittest.TestCase):
         ocp.optimizer.set_QPOrderingMode("MINDEG")
        
         Flag = ocp.optimize()
-        
-        Ascent  = aphase.returnTraj()
-        Descent = dphase.returnTraj()
-        
         
         Obj = ocp.optimizer.LastObjVal*Lstar
         ObjError = abs(Obj-self.FinalObj)

@@ -1,26 +1,26 @@
 # -*- coding: utf-8 -*-
 
 import importlib.util
+import io
 import logging
 import sys
 import unittest
 from pathlib import Path
 
+from pyflakes.api import checkPath
+from pyflakes.reporter import Reporter
+
 
 # %% Logging helpers
-
-# ANSI escape codes for colors
-
-# Could be abstracted to create custom logging class for use with rest of ASSET
 
 ANSI_RESET = "\033[0m"
 
 ANSI_COLORS = {
-    logging.DEBUG: "\033[36m",       # Cyan
-    logging.INFO: "\033[32m",        # Green
-    logging.WARNING: "\033[33m",     # Yellow
-    logging.ERROR: "\033[31m",       # Red
-    logging.CRITICAL: "\033[35;1m",  # Bright Magenta
+    logging.DEBUG: "\033[36m",
+    logging.INFO: "\033[32m",
+    logging.WARNING: "\033[33m",
+    logging.ERROR: "\033[31m",
+    logging.CRITICAL: "\033[35;1m",
 }
 
 
@@ -39,17 +39,14 @@ def setup_logging():
     logger = logging.getLogger()
     logger.setLevel(logging.DEBUG)
 
-    # Remove any existing handlers to avoid duplicate logs
     if logger.hasHandlers():
         logger.handlers.clear()
 
-    # Console handler with colors
     console_handler = logging.StreamHandler(sys.stdout)
     console_handler.setLevel(logging.INFO)
     console_format = ColorFormatter("%(asctime)s [%(levelname)s] %(message)s")
     console_handler.setFormatter(console_format)
 
-    # File handler without colors
     file_handler = logging.FileHandler("test_run.log", mode="w", encoding="utf-8")
     file_handler.setLevel(logging.DEBUG)
     file_format = logging.Formatter("%(asctime)s [%(levelname)s] %(message)s")
@@ -58,13 +55,66 @@ def setup_logging():
     logger.addHandler(console_handler)
     logger.addHandler(file_handler)
 
-    # Prevent log propagation to root logger
     logger.propagate = False
 
     return logger
 
 
 logger = setup_logging()
+
+
+# %% Pyflakes tests
+
+EXCLUDED_DIRS = {".git", "__pycache__", ".venv", "venv"}
+EXCLUDED_TOP_LEVEL_DIRS = {"dep", "build"}
+EXCLUDED_FILES = {"__init__.py", "AstroFrames.py"}
+
+
+def is_excluded(path, root):
+    """Return True if `path` is inside an excluded directory under `root`."""
+    relative_parts = path.relative_to(root).parts
+    if EXCLUDED_DIRS.intersection(relative_parts):
+        return True
+    return bool(relative_parts) and relative_parts[0] in EXCLUDED_TOP_LEVEL_DIRS
+
+
+class PyflakesTests(unittest.TestCase):
+    """Verify Python source files contain no Pyflakes diagnostics."""
+
+    def test_pyflakes(self):
+        """Verify Python files contain no unused imports or variables."""
+
+        root = Path(__file__).resolve().parents[2]
+
+        python_files = sorted(
+            path for path in root.rglob("*.py")
+            if not is_excluded(path, root)
+            and path.name not in EXCLUDED_FILES
+        )
+
+        self.assertGreater(len(python_files), 0, "No Python files found.")
+
+        failures = []
+        error_count = 0
+
+        for path in python_files:
+            stdout = io.StringIO()
+            stderr = io.StringIO()
+            reporter = Reporter(stdout, stderr)
+
+            errors = checkPath(str(path), reporter)
+            error_count += errors
+
+            if errors:
+                output = stdout.getvalue() + stderr.getvalue()
+                failures.append(f"{path}:\n{output}")
+
+        print(f"\nPyflakes errors: {error_count}")
+
+        self.assertFalse(
+            failures,
+            "Pyflakes found issues:\n\n" + "\n".join(failures),
+        )
 
 
 # %% Unit test runner
@@ -90,9 +140,17 @@ def run_all_tests(start_dir=Path("tests"), pattern="test_*.py"):
     loader = unittest.TestLoader()
     suite = unittest.TestSuite()
 
-    test_files = sorted(start_dir.rglob(pattern))
+    # Add Pyflakes test explicitly.
+    suite.addTests(loader.loadTestsFromTestCase(PyflakesTests))
+
+    test_files = sorted(
+        path for path in start_dir.rglob(pattern)
+        if not is_excluded(path, start_dir)
+    )
 
     logger.info(f"Found {len(test_files)} test file(s).\n")
+
+    load_failures = []
 
     for test_file in test_files:
         logger.info(f"Loading: {test_file}")
@@ -100,10 +158,7 @@ def run_all_tests(start_dir=Path("tests"), pattern="test_*.py"):
         module_name = f"_test_module_{test_file.stem}"
 
         try:
-            spec = importlib.util.spec_from_file_location(
-                module_name,
-                test_file,
-            )
+            spec = importlib.util.spec_from_file_location(module_name, test_file)
 
             if spec is None or spec.loader is None:
                 raise ImportError(f"Could not load module from {test_file}")
@@ -117,13 +172,14 @@ def run_all_tests(start_dir=Path("tests"), pattern="test_*.py"):
 
         except Exception:
             logger.exception(f"Failed to load test file: {test_file}")
+            load_failures.append(test_file)
+
+    if load_failures:
+        logger.error(f"{len(load_failures)} test file(s) failed to load.")
+        sys.exit(1)
 
     test_count = suite.countTestCases()
     logger.info(f"\nDiscovered {test_count} test(s).\n")
-
-    if test_count == 0:
-        logger.warning("No tests found. Exiting.")
-        sys.exit(0)
 
     logger.info("Running tests...\n")
 
@@ -139,4 +195,4 @@ def run_all_tests(start_dir=Path("tests"), pattern="test_*.py"):
 
 
 if __name__ == "__main__":
-    run_all_tests(start_dir=Path("."), pattern="test_*.py")
+    run_all_tests(start_dir=Path(__file__).resolve().parent, pattern="test_*.py")

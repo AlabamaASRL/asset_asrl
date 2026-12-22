@@ -151,7 +151,6 @@ pybind11_add_module(asset main.cpp)
 
 target_compile_options(asset PUBLIC  ${COMPILE_FLAGS})
 target_link_libraries(asset PUBLIC psiopt)
-target_link_libraries(asset PUBLIC utils)
 
 target_link_libraries(asset PUBLIC optimalcontrol)
 target_link_libraries(asset PUBLIC vectorfunctions)

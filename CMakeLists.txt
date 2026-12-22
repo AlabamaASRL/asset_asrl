@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(ASSET VERSION 0.5.2 LANGUAGES CXX)
+project(ASSET VERSION 0.5.2.1 LANGUAGES CXX)
 set(CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/cmake")
 
 set( CMAKE_MESSAGE_LOG_LEVEL "STATUS" )
@@ -259,18 +259,27 @@ find_package(MKL REQUIRED)
 find_package(Python ${PYVERSION_EXACT} REQUIRED COMPONENTS Interpreter Development)
 
 # Set dependency variables
-set(INCLUDE_DIRS ${PYBIND11_INCLUDE_DIR} ${MKL_INCLUDE_DIRS})
-if(DEFINED Python_INCLUDE_DIRS)
-    list(APPEND INCLUDE_DIRS ${Python_INCLUDE_DIRS})
-elseif(DEFINED Python_INCLUDE_DIR)
-    list(APPEND INCLUDE_DIRS ${Python_INCLUDE_DIR})
-elseif(DEFINED PYTHON_INCLUDE_DIRS)
-    list(APPEND INCLUDE_DIRS ${PYTHON_INCLUDE_DIRS})
+set(INCLUDE_DIRS ${PYBIND11_INCLUDE_DIR} ${PYTHON_INCLUDE_DIRS} ${MKL_INCLUDE_DIRS} ${AccelerateSparse_INCLUDE_DIRS})
+set(LINK_LIBS ${MKL_LIBRARIES} Threads::Threads ${CMAKE_DL_LIBS} ${AccelerateSparse_LIBRARIES})
+if(WIN32)
+  # v0.5.1 behavior: link ${PYTHON_LIBRARIES} (Linux/macOS keep resolving Python symbols from the interpreter)
+  list(APPEND LINK_LIBS ${PYTHON_LIBRARIES})
 endif()
-if(DEFINED Python_INCLUDE_DIR AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-    add_compile_options(-isystem ${Python_INCLUDE_DIR})
+
+# Handle OpenMP for Apple
+if (APPLE)
+  if(CMAKE_CXX_COMPILER_ID MATCHES "AppleClang")
+    list(APPEND LINK_LIBS ${OpenMP_CXX_FLAGS})
+  else()
+    list(APPEND LINK_LIBS OpenMP::OpenMP_CXX)
+  endif()
 endif()
-set(LINK_LIBS ${PYTHON_LIBRARIES} ${MKL_LIBRARIES} Threads::Threads ${CMAKE_DL_LIBS})
+
+# Handle Python executable variable
+if (NOT DEFINED PYTHON_EXECUTABLE)
+    set(PYTHON_EXECUTABLE ${Python_EXECUTABLE})
+endif()
+
 if(UNIX)
   list(APPEND LINK_LIBS m)
 endif()
@@ -279,10 +288,31 @@ endif()
 
 ################################################################################
 ################ Linker Flags ##################################################
-if(BUILD_SHARED_LIBS AND NOT APPLE AND NOT WIN32)  # Windows and Linux Dynamic Linking
-  list(APPEND LINKER_FLAGS "${OpenMP_CXX_FLAGS} -Wl,--no-undefined -Wl,--start-group ${MKL_LIBRARIES_LIST} -Wl, --end-group")
-elseif(UNIX AND NOT APPLE)  # Linux Static Linking
-  list(APPEND LINKER_FLAGS "${OpenMP_CXX_FLAGS} -Wl,--no-undefined -Wl,--start-group ${MKL_LIBRARIES_LIST} -Wl,--end-group")
+
+# Set linker for Clang after threading detection is complete
+if(NOT WIN32)
+  if(${CMAKE_CXX_COMPILER_ID} STREQUAL "Clang")
+      set(CMAKE_EXE_LINKER_FLAGS "-fuse-ld=lld")
+  endif()
+endif()
+
+if(UNIX AND NOT APPLE)  # Linux (shared or static)
+  set(_mkl_libs ${MKL_LIBRARIES_LIST})
+  list(TRANSFORM _mkl_libs STRIP)
+  list(FILTER _mkl_libs EXCLUDE REGEX "^$")
+
+  separate_arguments(_omp_flags UNIX_COMMAND "${OpenMP_CXX_FLAGS}")
+
+  message(STATUS "MKL link list: [${_mkl_libs}]")
+
+  list(APPEND LINKER_FLAGS ${_omp_flags})
+  if(ASSET_NO_UNDEFINED)
+    list(APPEND LINKER_FLAGS "-Wl,--no-undefined")
+  endif()
+  list(APPEND LINK_LIBS
+       -Wl,--start-group
+       ${_mkl_libs}
+       -Wl,--end-group)
 elseif(APPLE)  # Apple Dynamic and Static Linking
 
   list(APPEND LINKER_FLAGS "${OpenMP_CXX_FLAGS} -Xlinker -undefined -Xlinker dynamic_lookup")
