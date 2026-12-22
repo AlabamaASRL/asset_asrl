@@ -184,6 +184,7 @@ jobs:
             exit 1
           fi
           python -m pip install --force-reinstall "${wheels[@]}"
+          python "$GITHUB_WORKSPACE/tests/smoke_spice_wheel.py"
           if [ "$RUNNER_OS" = "Windows" ]; then
             # List every OpenMP/MKL DLL loaded into the process; two OpenMP runtimes (libiomp5md + libomp) can cause hangs
             python -m pip install psutil
