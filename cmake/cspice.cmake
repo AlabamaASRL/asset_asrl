@@ -47,6 +47,17 @@ if(NOT EXISTS "${_cspice_work}/.asset-patched")
   file(COPY "${CSPICE_SOURCE_DIR}/include" DESTINATION "${_cspice_work}")
   file(COPY "${CSPICE_SOURCE_DIR}/src/cspice" DESTINATION "${_cspice_work}/src")
   cspice_apply_patches("${_cspice_work}")
+  set(_cspice_tty_compat
+    "#include \"f2c.h\"\n#ifdef _WIN32\n#include <io.h>\n#define isatty _isatty\n#define fileno _fileno\n#endif")
+  foreach(_cspice_crt_file
+      "${_cspice_work}/src/cspice/err.c"
+      "${_cspice_work}/src/cspice/s_paus.c")
+    if(EXISTS "${_cspice_crt_file}")
+      file(READ "${_cspice_crt_file}" _cspice_crt_contents)
+      string(REPLACE "#include \"f2c.h\"" "${_cspice_tty_compat}" _cspice_crt_contents "${_cspice_crt_contents}")
+      file(WRITE "${_cspice_crt_file}" "${_cspice_crt_contents}")
+    endif()
+  endforeach()
   file(WRITE "${_cspice_work}/.asset-patched" "")
 endif()
 
