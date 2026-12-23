@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <fstream>
 #include <locale>
 #include <sstream>
@@ -135,40 +136,39 @@ void parse_grail_header(
     const std::string& line,
     GravityCoefficientData& data) {
 
-    const std::vector<std::string> fields =
-        split_fields(normalize_record(line));
+    double reference_radius = 0.0;
+    double mu = 0.0;
+    double mu_uncertainty = 0.0;
+    int maximum_degree = 0;
+    int maximum_order = 0;
+    int normalization = 0;
+    double reference_longitude = 0.0;
+    double reference_latitude = 0.0;
 
-    // SHADR header records are fixed-width and may contain padding columns
-    // in some PDS deliveries. The first eight comma-delimited fields carry
-    // the metadata needed by the gravity model.
-    if (fields.size() < 8) {
+    const int parsed = std::sscanf(
+        line.c_str(),
+        " %lf , %lf , %lf , %d , %d , %d , %lf , %lf",
+        &reference_radius,
+        &mu,
+        &mu_uncertainty,
+        &maximum_degree,
+        &maximum_order,
+        &normalization,
+        &reference_longitude,
+        &reference_latitude);
+
+    if (parsed != 8) {
         throw std::invalid_argument(
-            "Invalid GRAIL SHADR metadata header: expected at least eight fields");
+            "Invalid GRAIL SHADR metadata header");
     }
 
-    data.reference_radius =
-        parse_double(fields[0], 1, "reference radius");
-
-    data.mu =
-        parse_double(fields[1], 1, "GM");
-
-    data.mu_uncertainty =
-        parse_double(fields[2], 1, "GM uncertainty");
-
-    data.degree =
-        parse_integer(fields[3], 1, "maximum degree");
-
-    data.order =
-        parse_integer(fields[4], 1, "maximum order");
-
-    const int normalization =
-        parse_integer(fields[5], 1, "normalization");
-
-    data.reference_longitude =
-        parse_double(fields[6], 1, "reference longitude");
-
-    data.reference_latitude =
-        parse_double(fields[7], 1, "reference latitude");
+    data.reference_radius = reference_radius;
+    data.mu = mu;
+    data.mu_uncertainty = mu_uncertainty;
+    data.degree = maximum_degree;
+    data.order = maximum_order;
+    data.reference_longitude = reference_longitude;
+    data.reference_latitude = reference_latitude;
 
     if (data.reference_radius <= 0.0 || data.mu <= 0.0) {
         throw std::invalid_argument(
@@ -228,7 +228,7 @@ void parse_grail_header(
 //   n m C_nm S_nm sigma_Cnm sigma_Snm
 //
 // Uncertainty fields are validated but not stored.
-void parse_coefficient_record(
+int parse_coefficient_record(
     const std::string& line,
     int line_number,
     int requested_degree,
@@ -308,7 +308,7 @@ void parse_coefficient_record(
     // Validate records beyond the requested truncation degree,
     // but do not store them.
     if (n > requested_degree) {
-        return;
+        return n;
     }
 
     const std::size_t k =
@@ -330,6 +330,7 @@ void parse_coefficient_record(
 
     data.C[k] = c;
     data.S[k] = s;
+    return n;
 }
 
 
@@ -419,6 +420,7 @@ GravityCoefficientData GravityCoefficientReader::read(
     int maximum_order = requested_degree;
 
     int maximum_loaded_degree = -1;
+
     if (grail_format) {
 
         parse_grail_header(first_line, data);
@@ -449,7 +451,7 @@ GravityCoefficientData GravityCoefficientReader::read(
         maximum_degree = 100000;
         maximum_order = 100000;
 
-        parse_coefficient_record(
+        const int first_record_degree = parse_coefficient_record(
             first_line,
             first_line_number,
             requested_degree,
@@ -459,11 +461,11 @@ GravityCoefficientData GravityCoefficientReader::read(
             data,
             seen,
             maximum_loaded_degree);
-    }
 
-    const bool ordered_degree_records =
-        data.format == "GRAIL_SHADR" ||
-        data.format == "EGM96_WHITESPACE";
+        if (first_record_degree > requested_degree) {
+            return data;
+        }
+    }
 
     // Parse the remaining coefficient records.
     while (std::getline(input, line)) {
@@ -474,23 +476,7 @@ GravityCoefficientData GravityCoefficientReader::read(
             continue;
         }
 
-        // GRAIL SHADR and EGM96 records are ordered by degree. Once the
-        // first record beyond the requested degree is reached, the requested
-        // triangular coefficient set is complete. Stop here instead of
-        // scanning the remainder of a potentially larger model.
-        if (ordered_degree_records) {
-            const std::vector<std::string> fields =
-                split_fields(normalize_record(line));
-            if (!fields.empty()) {
-                const int record_degree =
-                    parse_integer(fields[0], line_number, "degree");
-                if (record_degree > requested_degree) {
-                    break;
-                }
-            }
-        }
-
-        parse_coefficient_record(
+        const int record_degree = parse_coefficient_record(
             line,
             line_number,
             requested_degree,
@@ -500,6 +486,13 @@ GravityCoefficientData GravityCoefficientReader::read(
             data,
             seen,
             maximum_loaded_degree);
+
+        // Both supported coefficient formats are degree-ordered. Once the
+        // first higher degree is reached, no later record can contribute to
+        // the requested truncation, so avoid reading the rest of a large file.
+        if (record_degree > requested_degree) {
+            break;
+        }
     }
 
     if (input.bad()) {
