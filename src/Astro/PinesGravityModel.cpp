@@ -15,6 +15,36 @@ constexpr double sqrt_two = 1.4142135623730950488;
 
 }  // namespace
 
+std::shared_ptr<const PinesGravityModel> PinesGravityModel::create_cached(
+    const std::string& coefficient_file,
+    int degree,
+    double mu,
+    double reference_radius,
+    const std::string& normalization) {
+
+  static std::mutex cache_mutex;
+  static std::unordered_map<
+      std::string, std::shared_ptr<const PinesGravityModel>> cache;
+
+  const std::string key =
+      coefficient_file + "\n" +
+      std::to_string(degree) + "\n" +
+      std::to_string(mu) + "\n" +
+      std::to_string(reference_radius) + "\n" +
+      normalization;
+
+  std::lock_guard<std::mutex> lock(cache_mutex);
+  const auto found = cache.find(key);
+  if (found != cache.end()) {
+    return found->second;
+  }
+
+  auto model = std::make_shared<const PinesGravityModel>(
+      coefficient_file, degree, mu, reference_radius, normalization);
+  cache.emplace(key, model);
+  return model;
+}
+
 // Construct a Pines spherical-harmonic gravity model.
 //
 // References:
