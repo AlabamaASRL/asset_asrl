@@ -14,7 +14,8 @@ struct PinesGravity
   std::shared_ptr<const PinesGravityModel> model;
   PinesGravity(const std::string& file, int degree, double mu, double radius,
                const std::string& normalization)
-      : model(std::make_shared<const PinesGravityModel>(file, degree, mu, radius, normalization)) {}
+      : model(PinesGravityModel::create_cached(
+            file, degree, mu, radius, normalization)) {}
 
   template<class InType, class OutType>
   void compute_impl(ConstVectorBaseRef<InType> x, ConstVectorBaseRef<OutType> fx_) const {
