@@ -67,10 +67,10 @@ PinesGravityModel::PinesGravityModel(
       reference_radius_(reference_radius),
       coefficient_file_(coefficient_file) {
 
-  // Limit the model to the supported spherical-harmonic degree.
-  if (degree_ < 0 || degree_ > 360) {
+  // Limit the model to the supported GRAIL/GL0660B degree.
+  if (degree_ < 0 || degree_ > 660) {
     throw std::invalid_argument(
-        "PinesGravity degree must be in [0, 360]");
+        "PinesGravity degree must be in [0, 660]");
   }
 
   // The gravitational parameter and reference radius must be positive
