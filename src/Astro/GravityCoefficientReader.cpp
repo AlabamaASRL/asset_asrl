@@ -4,8 +4,10 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <locale>
+#include <limits>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -60,19 +62,18 @@ int parse_integer(
     int line_number,
     const std::string& field_name) {
 
-    std::istringstream parser(value);
-    parser.imbue(std::locale::classic());
+    char* end = nullptr;
+    const long parsed = std::strtol(value.c_str(), &end, 10);
 
-    int result = 0;
-    char extra = '\0';
-
-    if (!(parser >> result) || (parser >> extra)) {
+    if (end == value.c_str() || *end != '\0' ||
+        parsed < static_cast<long>(std::numeric_limits<int>::min()) ||
+        parsed > static_cast<long>(std::numeric_limits<int>::max())) {
         invalid_line(
             line_number,
             "invalid integer field: " + field_name);
     }
 
-    return result;
+    return static_cast<int>(parsed);
 }
 
 
@@ -91,7 +92,8 @@ double parse_double(
     if (!(parser >> result) || (parser >> extra)) {
         invalid_line(
             line_number,
-            "invalid floating-point field: " + field_name);
+            "invalid floating-point field: " + field_name +
+                " [" + value + "]");
     }
 
     if (!std::isfinite(result)) {
@@ -119,6 +121,7 @@ std::vector<std::string> split_fields(const std::string& line) {
 
     return fields;
 }
+
 
 
 // Parse the GRAIL SHADR metadata header.
@@ -239,54 +242,58 @@ int parse_coefficient_record(
     std::vector<bool>& seen,
     int& maximum_loaded_degree) {
 
-    const std::vector<std::string> fields =
-        split_fields(normalize_record(line));
+    int n = 0;
+    int m = 0;
+    double c = 0.0;
+    double s = 0.0;
 
-    // GRAIL requires six fields.
-    // EGM96 accepts either four or six fields.
     if (grail_format) {
+        // SHADR records are comma-delimited. Parse them directly so fixed
+        // column padding cannot affect numeric field extraction.
+        double sigma_c = 0.0;
+        double sigma_s = 0.0;
+        const int parsed = std::sscanf(
+            line.c_str(),
+            " %d , %d , %lf , %lf , %lf , %lf",
+            &n, &m, &c, &s, &sigma_c, &sigma_s);
 
-        if (fields.size() != 6) {
+        if (parsed != 6) {
             invalid_line(
                 line_number,
-                "GRAIL records require exactly six fields");
+                "GRAIL records require six numeric fields");
         }
 
+        if (sigma_c < 0.0 || sigma_s < 0.0) {
+            invalid_line(
+                line_number,
+                "coefficient uncertainties cannot be negative");
+        }
     } else {
+        const std::vector<std::string> fields =
+            split_fields(normalize_record(line));
 
         if (fields.size() != 4 && fields.size() != 6) {
             invalid_line(
                 line_number,
                 "expected four or six fields: n, m, C_nm, S_nm, and optional uncertainties");
         }
-    }
 
-    const int n =
-        parse_integer(fields[0], line_number, "degree");
+        n = parse_integer(fields[0], line_number, "degree");
+        m = parse_integer(fields[1], line_number, "order");
+        c = parse_double(fields[2], line_number, "C_nm");
+        s = parse_double(fields[3], line_number, "S_nm");
 
-    const int m =
-        parse_integer(fields[1], line_number, "order");
+        if (fields.size() == 6) {
+            const double sigma_c =
+                parse_double(fields[4], line_number, "sigma_Cnm");
+            const double sigma_s =
+                parse_double(fields[5], line_number, "sigma_Snm");
 
-    const double c =
-        parse_double(fields[2], line_number, "C_nm");
-
-    const double s =
-        parse_double(fields[3], line_number, "S_nm");
-
-    // Validate optional coefficient uncertainties.
-    // These values are not required for gravity evaluation.
-    if (fields.size() == 6) {
-
-        const double sigma_c =
-            parse_double(fields[4], line_number, "sigma_Cnm");
-
-        const double sigma_s =
-            parse_double(fields[5], line_number, "sigma_Snm");
-
-        if (sigma_c < 0.0 || sigma_s < 0.0) {
-            invalid_line(
-                line_number,
-                "coefficient uncertainties cannot be negative");
+            if (sigma_c < 0.0 || sigma_s < 0.0) {
+                invalid_line(
+                    line_number,
+                    "coefficient uncertainties cannot be negative");
+            }
         }
     }
 
