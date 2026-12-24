@@ -3,8 +3,11 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <memory>
+#include <mutex>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace ASSET {
@@ -46,6 +49,14 @@ void BuildPinesGravity(FunctionRegistry& reg, py::module& m);
 
 class PinesGravityModel {
  public:
+  // Return a prepared immutable model, reusing repeated file/degree requests.
+  static std::shared_ptr<const PinesGravityModel> create_cached(
+      const std::string& coefficient_file,
+      int degree,
+      double mu,
+      double reference_radius,
+      const std::string& normalization);
+
   /**
    * @brief Loads gravity coefficients and precomputes recurrence factors.
    *

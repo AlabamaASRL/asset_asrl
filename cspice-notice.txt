@@ -1,0 +1,14 @@
+ASSET includes CSPICE N0067 from the Navigation and Ancillary Information
+Facility (NAIF) at the Jet Propulsion Laboratory, California Institute of
+Technology. CSPICE is incorporated as part of the ASSET SPICE-based software,
+not redistributed as a standalone toolkit.
+
+The ASSET build applies compiler-compatibility changes to a working copy of
+CSPICE. NAIF does not provide support for modified CSPICE code. See the NAIF
+rules and toolkit documentation for the applicable terms, disclaimers, and
+other requirements. NAIF also states that a third-party derived product
+incorporating SPICE must obtain its own export designation; check with your
+institution before distributing ASSET:
+
+https://naif.jpl.nasa.gov/naif/rules.html
+https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/

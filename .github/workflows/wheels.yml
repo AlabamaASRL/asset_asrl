@@ -56,6 +56,13 @@ jobs:
           find build -name "*.whl" -print0 | xargs -0 -I{} auditwheel repair {} -w wheelhouse
           ls -l wheelhouse
 
+      - name: Verify installed wheel
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        run: |
+          python -m pip install "$GITHUB_WORKSPACE"/wheelhouse/*.whl
+          python "$GITHUB_WORKSPACE/tests/smoke_spice_wheel.py"
+
       - uses: actions/upload-artifact@v4
         with:
           name: wheels-linux-py${{ matrix.python-version }}
@@ -109,6 +116,13 @@ jobs:
 
       - name: Build wheel
         run: cmake --build build --target asset pypiwheel --config Release -- -j3
+
+      - name: Verify installed wheel
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        run: |
+          python -m pip install "$GITHUB_WORKSPACE"/build/pypiwheel/asset_asrl/dist/*.whl
+          python "$GITHUB_WORKSPACE/tests/smoke_spice_wheel.py"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -170,6 +184,13 @@ jobs:
 
       - name: Build wheel
         run: cmake --build build --target asset pypiwheel --config Release -- -j3
+
+      - name: Verify installed wheel
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        run: |
+          python -m pip install "$GITHUB_WORKSPACE"/build/pypiwheel/asset_asrl/dist/*.whl
+          python "$GITHUB_WORKSPACE/tests/smoke_spice_wheel.py"
 
       - uses: actions/upload-artifact@v4
         with:

@@ -19,9 +19,12 @@ if(${CMAKE_SOURCE_DIR} STREQUAL ${CMAKE_BINARY_DIR})
   message(FATAL_ERROR "In-source builds not allowed. Please make a new directory (called a build directory) and run CMake from there. You may need to remove CMakeCache.txt.")
 endif()
 
-if(${CMAKE_CXX_COMPILER_ID} STREQUAL "MSVC")
-  message(FATAL_ERROR "You cannot build ASSET with the Microsoft Compiler. Please use Clang or GCC and try again.")
+if(NOT WIN32)
+  if(${CMAKE_CXX_COMPILER_ID} STREQUAL "Clang")
+      set(CMAKE_EXE_LINKER_FLAGS "-fuse-ld=lld")
+  endif()
 endif()
+
 
 ################################################################################
 ############### Build Settings #################################################
@@ -50,41 +53,35 @@ list(APPEND RELEASE_FLAGS "-O2")
 
 ## Generic Binary Flags
 if(BUILD_ASSET_WHEEL)
-    # Detect architecture for wheel builds
-    if(CMAKE_SYSTEM_PROCESSOR MATCHES "arm64|aarch64|ARM64")
-        # ARM64 (Apple Silicon, ARM servers) - use NEON
-        list(APPEND RELEASE_FLAGS "-march=armv8-a+simd")
-        message(STATUS "Building ARM64 wheel with NEON support")
-    elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
-        # x86-64 (Intel/AMD) - use AVX2 (x86-64-v3 flags written out for older compilers)
-        list(APPEND RELEASE_FLAGS "-mcx16")
-        list(APPEND RELEASE_FLAGS "-mpopcnt")
-        list(APPEND RELEASE_FLAGS "-msse3")
-        list(APPEND RELEASE_FLAGS "-msse4.1")
-        list(APPEND RELEASE_FLAGS "-msse4.2")
-        list(APPEND RELEASE_FLAGS "-mssse3")
-        list(APPEND RELEASE_FLAGS "-mavx")
-        list(APPEND RELEASE_FLAGS "-mavx2")
-        list(APPEND RELEASE_FLAGS "-mbmi")
-        list(APPEND RELEASE_FLAGS "-mbmi2")
-        list(APPEND RELEASE_FLAGS "-mf16c")
-        list(APPEND RELEASE_FLAGS "-mfma")
-        list(APPEND RELEASE_FLAGS "-mlzcnt")
-        list(APPEND RELEASE_FLAGS "-mmovbe")
-        list(APPEND RELEASE_FLAGS "-mxsave")
-        message(STATUS "Building x86-64 wheel with AVX2 support")
-    else()
-        # Fallback for other architectures
-        list(APPEND RELEASE_FLAGS "-march=native")
-        message(WARNING "Unknown architecture ${CMAKE_SYSTEM_PROCESSOR}, using -march=native")
-    endif()
+  if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64|ARM64)$")
+    list(APPEND RELEASE_FLAGS "-march=armv8-a+simd")
+  elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+    #list(APPEND RELEASE_FLAGS "-mcx16;-mpopcnt;-msse3;-msse4.1;-msse4.2;-mssse3;-mavx;-mavx2;-mbmi;-mbmi2;-mf16c;-mfma;-mlzcnt;-mmovbe;-mxsave")
+    # x86-64-v3 flags written out for older compilers
+    list(APPEND RELEASE_FLAGS "-mcx16")
+    list(APPEND RELEASE_FLAGS "-mpopcnt")
+    list(APPEND RELEASE_FLAGS "-msse3")
+    list(APPEND RELEASE_FLAGS "-msse4.1")
+    list(APPEND RELEASE_FLAGS "-msse4.2")
+    list(APPEND RELEASE_FLAGS "-mssse3")
+    list(APPEND RELEASE_FLAGS "-mavx")
+    list(APPEND RELEASE_FLAGS "-mavx2")
+    list(APPEND RELEASE_FLAGS "-mbmi")
+    list(APPEND RELEASE_FLAGS "-mbmi2")
+    list(APPEND RELEASE_FLAGS "-mf16c")
+    list(APPEND RELEASE_FLAGS "-mfma")
+    list(APPEND RELEASE_FLAGS "-mlzcnt")
+    list(APPEND RELEASE_FLAGS "-mmovbe")
+    list(APPEND RELEASE_FLAGS "-mxsave")
 
     # Windows runs out of ram with LINK_TIME_OPT on gh-actions
     if(NOT WIN32)
-        if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
-            list(APPEND RELEASE_FLAGS "-mtune=skylake")
-        endif()
+        list(APPEND RELEASE_FLAGS "-mtune=skylake")
     endif()
+  else()
+    list(APPEND RELEASE_FLAGS "-march=native")
+    message(WARNING "Unknown architecture ${CMAKE_SYSTEM_PROCESSOR}, using -march=native")
+  endif()
     set(LINK_TIME_OPT TRUE)   ### DO LTO - Recommended for full release
     set(CLANG_MAX_INLINE_DEPTH 400)
     
@@ -96,7 +93,7 @@ else()
 endif()
 
 
-if(WIN32)
+if(WIN32 AND MSVC)
      list(APPEND RELEASE_FLAGS "/MD")
      list(APPEND RELEASE_FLAGS "/DNDEBUG")
      list(APPEND RELEASE_FLAGS "/O2")
@@ -160,15 +157,12 @@ endif()
 if(NOT WIN32)
   list(APPEND RELEASE_FLAGS "-fomit-frame-pointer")
   list(APPEND RELEASE_FLAGS "-fno-stack-protector")
+  #list(APPEND RELEASE_FLAGS "-fno-stack-clash-protection")
   #list(APPEND RELEASE_FLAGS "-fcf-protection=none")
   list(APPEND RELEASE_FLAGS "-fno-asynchronous-unwind-tables")
   list(APPEND RELEASE_FLAGS "-ffast-math")
-  if (NOT APPLE)
-    #list(APPEND RELEASE_FLAGS "-fno-stack-clash-protection")
-  endif()
 endif()
  
-
 # Combine Flags
 set(COMPILE_FLAGS PUBLIC ${COMMON_FLAGS})
 list(APPEND COMPILE_FLAGS "$<$<OR:$<CONFIG:RELEASE>,$<CONFIG:RELWITHDEBINFO>>:${RELEASE_FLAGS}>")
@@ -212,10 +206,6 @@ endif()
 ###################### Find and set our dependencies ###########################
 ################################################################################
 
-#if(APPLE)
-#  include(FindPythonEnv)
-#endif()
-
 # Set up submodule dependencies
 include_directories(dep/eigen)
 include_directories(dep/fmt/include)
@@ -238,40 +228,26 @@ if(UNIX AND NOT APPLE)
 elseif(APPLE)
   if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     if(CMAKE_CXX_COMPILER_ID MATCHES "AppleClang")
-      # find_package(OpenMP REQUIRED) will fail with AppleClang so
-      # we need this to point towards the homebrew libomp
       set(LIBOMP_PREFIX "" CACHE PATH "Path to Homebrew libomp")
       if(NOT LIBOMP_PREFIX)
         if(DEFINED ENV{LIBOMP_PREFIX})
           set(LIBOMP_PREFIX "$ENV{LIBOMP_PREFIX}")
         else()
-          execute_process(
-            COMMAND brew --prefix libomp
-            OUTPUT_VARIABLE LIBOMP_PREFIX
-            OUTPUT_STRIP_TRAILING_WHITESPACE
-            ERROR_QUIET)
+          execute_process(COMMAND brew --prefix libomp
+            OUTPUT_VARIABLE LIBOMP_PREFIX OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
         endif()
       endif()
       if(NOT LIBOMP_PREFIX)
         set(LIBOMP_PREFIX "/opt/homebrew/opt/libomp")
       endif()
-      message(STATUS "Using libomp from: ${LIBOMP_PREFIX}")
-
       include_directories("${LIBOMP_PREFIX}/include")
       link_directories("${LIBOMP_PREFIX}/lib")
-      list(APPEND COMPILE_FLAGS "-Xclang")
-      list(APPEND COMPILE_FLAGS "-fopenmp")
+      list(APPEND COMPILE_FLAGS "-Xclang" "-fopenmp")
       list(APPEND OpenMP_CXX_FLAGS "-lomp")
     else()
-      # With homebrew LLVM clang compiler on Mac, this seems to work well for 
-      # finding homebrew OpenMP 
       find_package(OpenMP REQUIRED)
-
-      list(APPEND COMPILE_FLAGS "-fopenmp")
+      list(APPEND COMPILE_FLAGS "-fopenmp" "-Wno-elaborated-enum-base")
       list(APPEND OpenMP_CXX_FLAGS "-lomp")
-      
-      # Add flags to make LLVM Clang more compatible with Apple SDK headers
-      list(APPEND COMPILE_FLAGS "-Wno-elaborated-enum-base")
     endif()
   endif()
 endif()
@@ -376,6 +352,7 @@ message(STATUS ${PYTHON_EXECUTABLE})
 
 ################################################################################
 # Code Directories
+include(cmake/cspice.cmake)
 add_subdirectory(src)
 
 add_subdirectory(extensions)

@@ -26,6 +26,14 @@ add_custom_command(TARGET pypiwheel
                     DEPENDS ${CMAKE_SOURCE_DIR}/asset_asrl
                     COMMENT "Copied asset_asrl to ${WHEEL_BUILD_DIR}")
 
+add_custom_command(TARGET pypiwheel
+                    COMMAND ${CMAKE_COMMAND} -E make_directory
+                            ${WHEEL_BUILD_DIR}/asset_asrl/data
+                    COMMAND ${CMAKE_COMMAND} -E copy_directory
+                            ${CMAKE_SOURCE_DIR}/native/data
+                            ${WHEEL_BUILD_DIR}/asset_asrl/data
+                    COMMENT "Copied native coefficient data to the wheel")
+
 add_custom_command(TARGET pypiwheel 
                     COMMAND ${CMAKE_COMMAND} -E copy  ${CMAKE_CURRENT_BINARY_DIR}/setup.py ${WHEEL_BUILD_DIR}
                     
@@ -37,6 +45,13 @@ add_custom_command(TARGET pypiwheel
     COMMENT "Copied asset.pyd to ${WHEEL_BUILD_DIR}"
     )
 
+if(CSPICE_RUNTIME_LIBRARY)
+    add_custom_command(TARGET pypiwheel
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${CSPICE_RUNTIME_LIBRARY}"
+                "${WHEEL_BUILD_DIR}/asset_asrl/${CSPICE_RUNTIME_NAME}"
+        COMMENT "Copied CSPICE runtime to the wheel package")
+endif()
 
 
 
@@ -48,5 +63,3 @@ add_custom_command(TARGET pypiwheel
 
 
 message(STATUS ${ASSET_BINARY_NAME})
-
-

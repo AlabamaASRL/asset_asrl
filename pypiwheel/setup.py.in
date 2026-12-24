@@ -44,6 +44,18 @@ def main():
         description = "High-speed, extensible, object-oriented trajectory design and optimization",
         long_description="High-speed, extensible, object-oriented trajectory design and optimization",
         packages=find_packages(),
+        package_data={
+          "asset_asrl": [
+            "*.dll",
+            "*.so",
+            "*.so.*",
+            "*.dylib",
+            "*.dylib.*",
+            "data/*.nor",
+            "data/*.tab",
+            "data/*.lbl",
+          ],
+        },
         python_requires = pyversion,
         license = 'Apache 2.0',
         url ='https://github.com/AlabamaASRL/asset_asrl',
@@ -64,15 +76,11 @@ def main():
                     "matplotlib",
                     "spiceypy",
                     "seaborn",
-                    "intel-openmp; sys_platform != 'darwin' or platform_machine == 'x86_64'",
-                    "basemap; python_version < '3.10'",
-                    "cartopy; python_version >= '3.10'"
-        ],
+                    "basemap",
+                    "intel-openmp"],
 
         cmdclass=dict(build_ext=CustomExtBuilder),
     )
 
 if __name__ == '__main__':
     main()
-
-
